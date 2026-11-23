@@ -73,3 +73,21 @@ export function opportunities(rows: KeywordRow[]): Opportunity[] {
   }
   return out.sort((a, b) => b.impressions - a.impressions).slice(0, 6);
 }
+
+export type RankWeek = { week_end: string; top3: number; top10: number; top20: number; top50: number; beyond: number; clicks: number; impressions: number };
+
+/** Par semaine : nombre de mots-clés dans chaque tranche de position (Search Console, jusqu'à 16 mois). */
+export async function keywordProgress(businessId: string, weeks = 70): Promise<RankWeek[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("keyword_progress", { p_business_id: businessId, p_weeks: weeks });
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    week_end: String(r.week_end).slice(0, 10),
+    top3: Number(r.top3),
+    top10: Number(r.top10),
+    top20: Number(r.top20),
+    top50: Number(r.top50),
+    beyond: Number(r.beyond),
+    clicks: Number(r.clicks),
+    impressions: Number(r.impressions),
+  }));
+}

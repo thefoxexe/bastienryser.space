@@ -246,8 +246,9 @@ export type QueryDay = { day: string; query: string; clicks: number; impressions
  * Récupère clics, impressions et position par jour et par requête sur `days` jours (pagination jusqu'à 100 000 lignes),
  * puis complète avec les mots-clés suivis absents du résultat (Google ne renvoie que les requêtes les plus vues).
  */
-export async function searchConsoleQueries(token: string, siteUrl: string, days: number, tracked: string[], onlyTracked = false): Promise<QueryDay[]> {
-  const end = new Date();
+/** Requêtes par jour sur `days` jours finissant il y a `endOffset` jours (0 = aujourd'hui). */
+export async function searchConsoleQueries(token: string, siteUrl: string, days: number, tracked: string[], onlyTracked = false, endOffset = 0): Promise<QueryDay[]> {
+  const end = new Date(Date.now() - endOffset * 86400_000);
   const range = { startDate: isoDay(new Date(end.getTime() - days * 86400_000)), endDate: isoDay(end) };
   const rows: QueryDay[] = [];
   const toRow = (r: GscRow, query?: string): QueryDay => ({

@@ -6,7 +6,9 @@ import { PositionSparkline } from "@/components/charts/position-chart";
 import { Button, ButtonLink, Card, CardHeader, EmptyState, Input } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { getBusiness } from "@/lib/data";
-import { keywordRankings, opportunities, positionGain, type KeywordRow } from "@/lib/keywords";
+import { keywordHistory, keywordProgress, keywordRankings, opportunities, positionGain, type KeywordRow } from "@/lib/keywords";
+import { RankProgressCard } from "@/components/rank-progress-card";
+import { TrackedKeywordsCard } from "@/components/tracked-keywords-card";
 import { listConnectors } from "@/lib/metrics";
 import { trackKeyword } from "../actions";
 import { KeywordStar } from "./keyword-star";
@@ -39,7 +41,9 @@ export default async function KeywordsPage({ params, searchParams }: PageProps<"
   const filter = FILTERS.find((f) => f.value === query.filtre) ?? FILTERS[0];
   const search = typeof query.q === "string" ? query.q.toLowerCase().trim() : "";
 
-  const [connectors, all] = await Promise.all([listConnectors(business.id), keywordRankings(business.id, Number(period))]);
+  const [connectors, all, progress] = await Promise.all([listConnectors(business.id), keywordRankings(business.id, Number(period)), keywordProgress(business.id)]);
+  const trackedList = all.filter((k) => k.tracked).slice(0, 12);
+  const trackedHistory = await Promise.all(trackedList.map(async (k) => ({ query: k.query, points: await keywordHistory(business.id, k.query, 182) })));
   const gsc = connectors.find((c) => c.kind === "search_console");
 
   if (!gsc || gsc.status !== "connected") {
@@ -103,6 +107,10 @@ export default async function KeywordsPage({ params, searchParams }: PageProps<"
           <span className="text-[12px] text-faint">mots-clés en hausse / en baisse</span>
         </Card>
       </div>
+
+      <RankProgressCard weeks={progress} />
+
+      <TrackedKeywordsCard items={trackedHistory} base={base} />
 
       {opps.length ? (
         <Card>

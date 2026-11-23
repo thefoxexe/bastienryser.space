@@ -24,7 +24,7 @@ export type ConnectorRow = {
   business_id: string;
   kind: "stripe" | "plausible" | "search_console" | "google_analytics" | "whop" | "app" | "cloudflare";
   label: string;
-  config: { site_id?: string; base_url?: string; account_id?: string; domain?: string; site_url?: string; property_id?: string; backfilled?: boolean; mrr_history_day?: string; mrr_history_v?: number; notified_until?: number };
+  config: { site_id?: string; base_url?: string; account_id?: string; domain?: string; site_url?: string; property_id?: string; backfilled?: boolean; queries_back_days?: number; mrr_history_day?: string; mrr_history_v?: number; notified_until?: number };
   credential_ref: string | null;
   status: string;
 };
@@ -157,12 +157,23 @@ export async function syncConnector(db: SupabaseClient, c: ConnectorRow): Promis
   }
 }
 
+const HISTORY_DAYS = 480;
+
 /** Historique des mots-clés : 90 jours au premier passage, puis les 10 derniers jours (Google consolide avec retard). */
 async function syncKeywords(db: SupabaseClient, c: ConnectorRow, token: string) {
   const { count } = await db.from("search_queries_daily").select("query", { count: "exact", head: true }).eq("connector_id", c.id);
   const { data: tracked } = await db.from("tracked_keywords").select("query").eq("business_id", c.business_id);
   const trackedQueries = (tracked ?? []).map((t) => t.query);
   const rows = await searchConsoleQueries(token, c.config.site_url ?? "", count ? 10 : 90, trackedQueries);
+
+  // Google garde 16 mois : on remonte l'historique par tranches de 90 jours, une tranche par passage,
+  // pour voir la progression du classement sur le long terme sans dépasser le temps d'exécution.
+  const back = count ? (c.config.queries_back_days ?? 90) : 90;
+  if (count && back < HISTORY_DAYS) {
+    const chunk = Math.min(90, HISTORY_DAYS - back);
+    rows.push(...(await searchConsoleQueries(token, c.config.site_url ?? "", chunk, [], false, back)));
+  }
+  const nextBack = count && back < HISTORY_DAYS ? Math.min(HISTORY_DAYS, back + 90) : back;
 
   // Mots-clés suivis récemment, sans historique : on remonte 90 jours pour eux.
   if (count && trackedQueries.length) {
@@ -204,4 +215,8 @@ async function syncKeywords(db: SupabaseClient, c: ConnectorRow, token: string) 
     .delete()
     .eq("connector_id", c.id)
     .lt("day", new Date(Date.now() - 486 * 86400_000).toISOString().slice(0, 10));
+  if (nextBack !== c.config.queries_back_days) {
+    c.config = { ...c.config, queries_back_days: nextBack };
+    await db.from("connectors").update({ config: c.config }).eq("id", c.id);
+  }
 }

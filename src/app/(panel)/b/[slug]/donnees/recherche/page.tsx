@@ -11,7 +11,8 @@ import { ExportMenu } from "./export-menu";
 import { ButtonLink, Card, CardHeader, EmptyState } from "@/components/ui";
 import { getBusiness } from "@/lib/data";
 import { periodFrom, periodShort, weekly } from "@/lib/finance";
-import { keywordRankings } from "@/lib/keywords";
+import { keywordProgress, keywordRankings } from "@/lib/keywords";
+import { RankProgressCard } from "@/components/rank-progress-card";
 import { listConnectors, metricSeries, searchPosition } from "@/lib/metrics";
 import { chartMarkers, listMilestones } from "@/lib/milestones";
 
@@ -25,13 +26,14 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/b
   const base = `/b/${business.slug}/donnees`;
   const id = business.id;
 
-  const [connectors, clicks, impressions, positions, position, queries] = await Promise.all([
+  const [connectors, clicks, impressions, positions, position, queries, progress] = await Promise.all([
     listConnectors(id),
     metricSeries({ businessId: id, metric: "search_clicks", trimTrailing: true, days: period }),
     metricSeries({ businessId: id, metric: "search_impressions", trimTrailing: true, days: period }),
     metricSeries({ businessId: id, metric: "search_position", trimTrailing: true, days: period }),
     searchPosition(id, period),
     keywordRankings(id, period),
+    keywordProgress(id),
   ]);
   const gsc = connectors.find((c) => c.kind === "search_console");
 
@@ -92,6 +94,8 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/b
         />
         <KpiTile label="Position moyenne" amount={position} format={{ kind: "number" }} hint="pondérée par les impressions" empty="Pas de donnée" href={base} />
       </div>
+
+      <RankProgressCard weeks={progress} action={<ButtonLink href={`${base}/mots-cles`} size="sm" variant="secondary">Détail par mot-clé</ButtonLink>} />
 
       <Card>
         <CardHeader title="Clics depuis Google" description={`Visites venues de la recherche, par ${per}.`} />
