@@ -172,7 +172,10 @@ export function Composer({ business, accounts, initial }: Props) {
           height: dims?.height ?? null,
         });
       } catch (e) {
-        update({ status: "error", stage: null, error: e instanceof Error ? e.message : "Erreur" });
+        const message = e instanceof Error ? e.message : "Erreur";
+        // Le panel a été redéployé pendant que la page était ouverte : ses actions ont changé d'identifiant.
+        const stale = /server action/i.test(message) || /failed to find server action/i.test(message);
+        update({ status: "error", stage: null, error: stale ? "Panel mis à jour : recharge la page (⌘R)" : message });
       }
     }
   }
