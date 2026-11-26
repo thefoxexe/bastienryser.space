@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
+import { persistAvatar } from "./avatars.ts";
 import { storeToken } from "./supabase.ts";
 
 export type AccountValues = {
@@ -31,13 +32,14 @@ export async function upsertAccount(db: SupabaseClient, values: AccountValues) {
     ? await storeToken(db, values.refresh_token, `${label}:refresh`, existing?.refresh_token_ref)
     : (existing?.refresh_token_ref ?? null);
 
+  const avatar = await persistAvatar(db, values.network, values.external_id, values.avatar_url);
   const row = {
     business_id: values.business_id,
     network: values.network,
     external_id: values.external_id,
     display_name: values.display_name,
     username: values.username ?? null,
-    avatar_url: values.avatar_url ?? null,
+    avatar_url: avatar,
     token_ref: tokenRef,
     token_expires_at: values.token_expires_at,
     refresh_token_ref: refreshRef,
@@ -45,7 +47,7 @@ export async function upsertAccount(db: SupabaseClient, values: AccountValues) {
     status: "connected",
     last_error: null,
     // Les réglages choisis dans le panel (ex. tableau Pinterest) survivent à une reconnexion.
-    meta: { ...((existing?.meta as Record<string, unknown>) ?? {}), ...(values.meta ?? {}) },
+    meta: { ...((existing?.meta as Record<string, unknown>) ?? {}), ...(values.meta ?? {}), avatar_checked_at: new Date().toISOString() },
     connected_at: new Date().toISOString(),
   };
   if (existing) await db.from("social_accounts").update(row).eq("id", existing.id);

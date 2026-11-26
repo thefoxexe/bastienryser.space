@@ -42,6 +42,7 @@ type Target = {
   caption: string;
   attempts: number;
   container_id: string | null;
+  options: { youtube_format?: "short" | "video"; tiktok_mode?: "direct" | "draft" } | null;
 };
 
 Deno.serve(async (req) => {
@@ -171,14 +172,22 @@ async function processTarget(db: ReturnType<typeof adminClient>, target: Target)
       case "youtube": {
         const token = await accessToken(db, account);
         const file = await download(needVideo());
-        result = await publishYouTube(token, file, youtubeTitle(post.title, target.caption), target.caption);
+        // Même règle que le composer : le format choisi, sinon Short pour une vidéo verticale de 3 min au plus.
+        const v = needVideo();
+        const format = target.options?.youtube_format ?? (!!v.width && !!v.height && v.height > v.width && (v.duration_ms ?? 0) <= 180_000 ? "short" : "video");
+        result = await publishYouTube(token, file, youtubeTitle(post.title, target.caption), target.caption, format);
         break;
       }
       case "tiktok": {
         const token = await accessToken(db, account);
         const file = await download(needVideo());
-        const r = await publishTikTok(token, target.caption, file, account.username, video?.cover_ms ?? undefined);
-        if (r.inbox) note = "Vidéo envoyée dans la boîte de réception TikTok : ouvre l'app pour la publier.";
+        const draft = target.options?.tiktok_mode === "draft";
+        const r = await publishTikTok(token, target.caption, file, account.username, video?.cover_ms ?? undefined, draft);
+        if (r.inbox) {
+          note = draft
+            ? "Brouillon envoyé dans TikTok : ouvre l'app (notifications) pour ajouter un son et publier."
+            : "Vidéo envoyée dans la boîte de réception TikTok : ouvre l'app pour la publier.";
+        }
         result = r;
         break;
       }

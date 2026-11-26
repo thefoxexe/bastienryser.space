@@ -11,19 +11,20 @@ import { cn } from "@/components/ui/cn";
 import { adaptCaptions, translateCaption } from "@/app/(panel)/b/[slug]/reseaux/ai";
 import { createUploadTarget, savePost } from "@/app/(panel)/b/[slug]/reseaux/actions";
 import { isoToZurichLocal, zurichLocalToIso } from "@/lib/format";
-import { checkTarget, countChars, countHashtags, NETWORK_ORDER, NETWORKS, type Issue } from "@/lib/social/networks";
+import { checkTarget, countChars, countHashtags, NETWORK_ORDER, NETWORKS, youtubeFormat, type Issue } from "@/lib/social/networks";
 import { createUploadClient } from "@/lib/supabase/browser";
-import type { SocialAccount, SocialNetwork } from "@/lib/types";
+import type { SocialAccount, SocialNetwork, TargetOptions } from "@/lib/types";
 import { imageSize, orderByName, prepareVideo, toJpeg } from "./client-media";
 import { MediaPicker, type MediaItem } from "./media-picker";
 import { NetworkPreview } from "./previews";
+import { MusicPanel } from "./music-panel";
 import { VideoPanel } from "./video-panel";
 
 export type ComposerInitial = {
   postId: string;
   title: string;
   media: MediaItem[];
-  targets: { accountId: string; caption: string }[];
+  targets: { accountId: string; caption: string; options?: TargetOptions }[];
   scheduledAt: string | null;
 };
 
@@ -51,7 +52,13 @@ export function Composer({ business, accounts, initial }: Props) {
       const account = accounts.find((a) => a.id === t.accountId);
       if (account && t.caption !== common) overrides[account.network] = t.caption;
     }
-    return { common, overrides };
+    // Réglages par réseau (format YouTube, brouillon TikTok) : les mêmes pour tous les comptes d'un réseau.
+    const options: Partial<Record<SocialNetwork, TargetOptions>> = {};
+    for (const t of initial?.targets ?? []) {
+      const account = accounts.find((a) => a.id === t.accountId);
+      if (account && t.options && Object.keys(t.options).length) options[account.network] = t.options;
+    }
+    return { common, overrides, options };
   }, [initial, accounts]);
 
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -59,6 +66,7 @@ export function Composer({ business, accounts, initial }: Props) {
   const [selected, setSelected] = useState<string[]>(initial?.targets.map((t) => t.accountId) ?? (usable.length === 1 ? [usable[0].id] : []));
   const [common, setCommon] = useState(initialState.common);
   const [overrides, setOverrides] = useState(initialState.overrides);
+  const [netOptions, setNetOptions] = useState(initialState.options);
   const [tab, setTab] = useState<"common" | SocialNetwork>("common");
   const [mode, setMode] = useState<"now" | "schedule">(initial?.scheduledAt ? "schedule" : "now");
   const [scheduleLocal, setScheduleLocal] = useState(initial?.scheduledAt ? isoToZurichLocal(initial.scheduledAt) : defaultScheduleLocal());
@@ -91,7 +99,8 @@ export function Composer({ business, accounts, initial }: Props) {
       : undefined;
 
   const issues = new Map<SocialNetwork, Issue[]>();
-  for (const n of networks) issues.set(n, checkTarget(n, captionFor(n), readyMedia));
+  const optionsFor = (n: SocialNetwork): TargetOptions => netOptions[n] ?? {};
+  for (const n of networks) issues.set(n, checkTarget(n, captionFor(n), readyMedia, optionsFor(n)));
   const blocking = [...issues.values()].flat().filter((i) => i.level === "error");
 
   const activeNetwork = previewNetwork && networks.includes(previewNetwork) ? previewNetwork : networks[0];
@@ -229,8 +238,10 @@ export function Composer({ business, accounts, initial }: Props) {
           durationMs: m.durationMs ?? null,
           coverMs: m.coverMs ?? null,
           coverPath: m.coverPath ?? null,
+          sourcePath: m.sourcePath ?? null,
+          audioMix: m.audioMix ?? null,
         })),
-        targets: selectedAccounts.map((a) => ({ accountId: a.id, caption: captionFor(a.network) })),
+        targets: selectedAccounts.map((a) => ({ accountId: a.id, caption: captionFor(a.network), options: optionsFor(a.network) })),
         mode: kind,
         scheduledAt,
       });
@@ -264,6 +275,13 @@ export function Composer({ business, accounts, initial }: Props) {
               item={video}
               onCover={(patch) => setMedia((prev) => prev.map((m) => (m.key === video.key ? { ...m, ...patch } : m)))}
               onUploadCover={(file) => uploadCover(video.key, file)}
+            />
+          ) : null}
+          {video && video.status === "ready" ? (
+            <MusicPanel
+              item={video}
+              businessId={business.id}
+              onChange={(patch) => setMedia((prev) => prev.map((m) => (m.key === video.key ? { ...m, ...patch } : m)))}
             />
           ) : null}
         </Card>
@@ -418,6 +436,35 @@ export function Composer({ business, accounts, initial }: Props) {
             </div>
           ) : null}
 
+          {video && (networks.includes("youtube") || networks.includes("tiktok")) ? (
+            <div className="mt-4 flex flex-col gap-3 rounded-[14px] bg-fill p-3">
+              {networks.includes("youtube") ? (
+                <OptionRow
+                  network="youtube"
+                  label="Format YouTube"
+                  value={youtubeFormat(video, optionsFor("youtube"))}
+                  choices={[
+                    { value: "short", label: "Short", hint: "Vertical, 3 min max" },
+                    { value: "video", label: "Vidéo", hint: "Vidéo classique de la chaîne" },
+                  ]}
+                  onChange={(v) => setNetOptions((prev) => ({ ...prev, youtube: { ...prev.youtube, youtube_format: v as "short" | "video" } }))}
+                />
+              ) : null}
+              {networks.includes("tiktok") ? (
+                <OptionRow
+                  network="tiktok"
+                  label="TikTok"
+                  value={optionsFor("tiktok").tiktok_mode ?? "direct"}
+                  choices={[
+                    { value: "direct", label: "Publier", hint: "En ligne directement" },
+                    { value: "draft", label: "Brouillon", hint: "À finir dans l'app (son tendance)" },
+                  ]}
+                  onChange={(v) => setNetOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, tiktok_mode: v as "direct" | "draft" } }))}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
           {networks.some((n) => (issues.get(n) ?? []).length) ? (
             <div className="mt-4 flex flex-col gap-2">
               {networks.map((n) =>
@@ -491,6 +538,45 @@ export function Composer({ business, accounts, initial }: Props) {
           )}
         </div>
       </aside>
+    </div>
+  );
+}
+
+function OptionRow({
+  network,
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  network: SocialNetwork;
+  label: string;
+  value: string;
+  choices: { value: string; label: string; hint: string }[];
+  onChange: (v: string) => void;
+}) {
+  const current = choices.find((c) => c.value === value);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span className="flex min-w-32 items-center gap-1.5 text-[13px] font-medium">
+        <NetworkIcon network={network} className="size-3.5" /> {label}
+      </span>
+      <div className="flex gap-0.5 rounded-[10px] bg-surface p-[3px]">
+        {choices.map((c) => (
+          <button
+            key={c.value}
+            type="button"
+            onClick={() => onChange(c.value)}
+            className={cn(
+              "rounded-[8px] px-3 py-1 text-[13px] font-medium transition",
+              c.value === value ? "bg-ink text-ink-text" : "text-muted hover:text-text",
+            )}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+      {current ? <span className="text-[12px] text-muted">{current.hint}</span> : null}
     </div>
   );
 }

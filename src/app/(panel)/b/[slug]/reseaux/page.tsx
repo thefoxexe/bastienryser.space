@@ -33,8 +33,11 @@ export default async function ComposePage({ params, searchParams }: PageProps<"/
           coverMs: m.cover_ms,
           coverPath: m.cover_path,
           coverUrl: m.cover_url,
+          sourcePath: m.source_path,
+          sourceUrl: m.source_url,
+          audioMix: m.audio_mix,
         })),
-        targets: post.targets.filter((t) => t.social_account_id).map((t) => ({ accountId: t.social_account_id!, caption: t.caption })),
+        targets: post.targets.filter((t) => t.social_account_id).map((t) => ({ accountId: t.social_account_id!, caption: t.caption, options: t.options ?? {} })),
       };
     }
   }

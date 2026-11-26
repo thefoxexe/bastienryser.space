@@ -6,6 +6,7 @@ import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordi
 import { CSS } from "@dnd-kit/utilities";
 import { AlertCircle, ArrowDownWideNarrow, FileText, GripVertical, ImagePlus, Loader2, Play, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
+import type { AudioMix } from "@/lib/types";
 import { compareNames, hasNumbering } from "./client-media";
 
 export type MediaItem = {
@@ -29,6 +30,10 @@ export type MediaItem = {
   progress?: number | null;
   note?: string | null;
   muted?: boolean;
+  /** Musique mixée : fichier d'origine (sans musique) et réglages du mixage. */
+  sourcePath?: string | null;
+  sourceUrl?: string | null;
+  audioMix?: AudioMix | null;
 };
 
 const ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,video/*";

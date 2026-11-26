@@ -49,14 +49,30 @@ const mediaSchema = z.object({
   durationMs: z.number().int().nonnegative().nullable().optional(),
   coverMs: z.number().int().nonnegative().nullable().optional(),
   coverPath: z.string().min(1).nullable().optional(),
+  sourcePath: z.string().min(1).nullable().optional(),
+  audioMix: z
+    .object({
+      trackId: z.string().uuid().nullable(),
+      title: z.string().max(200),
+      musicVolume: z.number().min(0).max(1),
+      originalVolume: z.number().min(0).max(1),
+      offsetMs: z.number().int().min(0),
+      fade: z.boolean(),
+    })
+    .nullable()
+    .optional(),
 });
+
+const optionsSchema = z
+  .object({ youtube_format: z.enum(["short", "video"]).optional(), tiktok_mode: z.enum(["direct", "draft"]).optional() })
+  .strict();
 
 const saveSchema = z.object({
   postId: z.string().uuid().nullable(),
   businessId: z.string().uuid(),
   title: z.string().trim().max(120),
   media: z.array(mediaSchema).max(20),
-  targets: z.array(z.object({ accountId: z.string().uuid(), caption: z.string().max(70000) })).max(20),
+  targets: z.array(z.object({ accountId: z.string().uuid(), caption: z.string().max(70000), options: optionsSchema.optional() })).max(20),
   mode: z.enum(["draft", "now", "schedule"]),
   scheduledAt: z.string().datetime().nullable(),
 });
@@ -74,7 +90,8 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
   if (!business) return { error: "Business introuvable." };
 
   // Tous les fichiers doivent appartenir au dossier de ce business.
-  if (input.media.some((m) => !m.storagePath.startsWith(`${business.id}/`) || (m.coverPath && !m.coverPath.startsWith(`${business.id}/`)))) {
+  const own = (p: string | null | undefined) => !p || p.startsWith(`${business.id}/`);
+  if (input.media.some((m) => !own(m.storagePath) || !own(m.coverPath) || !own(m.sourcePath))) {
     return { error: "Fichier invalide." };
   }
 
@@ -90,7 +107,7 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
       const account = byId.get(t.accountId);
       if (!account) return { error: "Un compte choisi n'existe plus." };
       if (account.status === "expired") return { error: `La connexion de ${account.display_name} a expiré : reconnecte le compte.` };
-      const issues = checkTarget(account.network as SocialNetwork, t.caption, input.media).filter((i) => i.level === "error");
+      const issues = checkTarget(account.network as SocialNetwork, t.caption, input.media, t.options).filter((i) => i.level === "error");
       if (issues.length) return { error: `${NETWORKS[account.network as SocialNetwork].label} : ${issues[0].message}` };
     }
   }
@@ -123,11 +140,11 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
     const { error } = await supabase.from("posts").update(postRow).eq("id", postId);
     if (error) return { error: "Enregistrement impossible." };
     // Remplace médias et cibles (le post n'a encore rien publié).
-    const { data: oldMedia } = await supabase.from("post_media").select("storage_path, cover_path").eq("post_id", postId);
+    const { data: oldMedia } = await supabase.from("post_media").select("storage_path, cover_path, source_path").eq("post_id", postId);
     await supabase.from("post_targets").delete().eq("post_id", postId);
     await supabase.from("post_media").delete().eq("post_id", postId);
-    const keep = new Set(input.media.flatMap((m) => [m.storagePath, m.coverPath ?? ""]));
-    const orphans = (oldMedia ?? []).flatMap((m) => [m.storage_path, m.cover_path]).filter((p): p is string => !!p && !keep.has(p));
+    const keep = new Set(input.media.flatMap((m) => [m.storagePath, m.coverPath ?? "", m.sourcePath ?? ""]));
+    const orphans = (oldMedia ?? []).flatMap((m) => [m.storage_path, m.cover_path, m.source_path]).filter((p): p is string => !!p && !keep.has(p));
     if (orphans.length) await supabase.storage.from("media").remove(orphans);
   } else {
     const { data, error } = await supabase.from("posts").insert(postRow).select("id").single();
@@ -149,6 +166,8 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
         duration_ms: m.durationMs ?? null,
         cover_ms: m.kind === "video" && !m.coverPath ? (m.coverMs ?? null) : null,
         cover_path: m.kind === "video" ? (m.coverPath ?? null) : null,
+        source_path: m.kind === "video" ? (m.sourcePath ?? null) : null,
+        audio_mix: m.kind === "video" && m.sourcePath ? (m.audioMix ?? null) : null,
       })),
     );
     if (error) return { error: "Les images n'ont pas pu être enregistrées." };
@@ -163,6 +182,7 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
           social_account_id: t.accountId,
           network: byId.get(t.accountId)!.network,
           caption: t.caption,
+          options: t.options ?? {},
           status: "pending",
           next_attempt_at: input.mode === "draft" ? null : scheduledAt,
         })),
@@ -244,9 +264,10 @@ export async function deletePost(formData: FormData) {
   const supabase = await createClient();
   const { data: post } = await supabase.from("posts").select("id, status, businesses(slug)").eq("id", postId).single();
   if (!post || post.status === "publishing") return;
-  const { data: media } = await supabase.from("post_media").select("storage_path, cover_path").eq("post_id", postId);
+  const { data: media } = await supabase.from("post_media").select("storage_path, cover_path, source_path").eq("post_id", postId);
   await supabase.from("posts").delete().eq("id", postId);
-  if (media?.length) await supabase.storage.from("media").remove(media.flatMap((m) => (m.cover_path ? [m.storage_path, m.cover_path] : [m.storage_path])));
+  const files = (media ?? []).flatMap((m) => [m.storage_path, m.cover_path, m.source_path]).filter((p): p is string => !!p);
+  if (files.length) await supabase.storage.from("media").remove(files);
   const slug = (post.businesses as unknown as { slug: string }).slug;
   revalidatePath(`/b/${slug}`, "layout");
   redirect(`/b/${slug}/reseaux/historique`);

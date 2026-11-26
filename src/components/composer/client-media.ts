@@ -52,6 +52,21 @@ export async function toJpeg(file: File): Promise<File> {
   return new File([blob!], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
 }
 
+let aacReady: Promise<void> | null = null;
+/**
+ * Encodeur AAC de secours (WebAssembly) pour les navigateurs qui n'en ont pas (Chromium sans codecs propriétaires,
+ * certains Android) : sans lui, le son serait perdu à la conversion ou au mixage.
+ */
+export function ensureAacEncoder() {
+  aacReady ??= (async () => {
+    const { canEncodeAudio } = await import("mediabunny");
+    if (await canEncodeAudio("aac")) return;
+    const { registerAacEncoder } = await import("@mediabunny/aac-encoder");
+    registerAacEncoder();
+  })();
+  return aacReady;
+}
+
 /** Limite d'envoi de Supabase (plan gratuit : 50 Mo), avec une marge. */
 export const VIDEO_MAX_BYTES = 48 * 1024 * 1024;
 /** Instagram et Threads refusent plus de 1920 px sur le plus grand côté. */
@@ -113,6 +128,7 @@ export async function prepareVideo(original: File, onProgress: (p: number) => vo
   const width = even(srcWidth * scale);
   const height = even(srcHeight * scale);
 
+  await ensureAacEncoder();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target: new BufferTarget() });
   const conversion = await Conversion.init({
     input,

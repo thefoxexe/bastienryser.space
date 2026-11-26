@@ -7,6 +7,7 @@ import { env, META_GRAPH, optionalEnv } from "../_shared/env.ts";
 import { adminClient, authorize, heartbeat, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
 import { isInstagramLogin } from "../_shared/instagram.ts";
 import { accessToken, type AccountRow } from "../_shared/tokens.ts";
+import { currentAvatar, EXPIRING_AVATARS, isStoredAvatar, persistAvatar } from "../_shared/avatars.ts";
 
 // Réseaux dont le jeton se renouvelle seul (refresh token) : on vérifie qu'il marche encore, sans alerte d'échéance.
 const AUTO_REFRESH = new Set(["threads", "youtube", "tiktok", "pinterest", "x"]);
@@ -18,7 +19,7 @@ Deno.serve(async (req) => {
   const db = adminClient();
   const { data: accounts } = await db
     .from("social_accounts")
-    .select("id, business_id, network, display_name, username, external_id, token_ref, token_expires_at, refresh_token_ref, refresh_expires_at, meta, status");
+    .select("id, business_id, network, display_name, username, avatar_url, external_id, token_ref, token_expires_at, refresh_token_ref, refresh_expires_at, meta, status");
 
   const report: { id: string; result: string }[] = [];
   for (const a of accounts ?? []) {
@@ -118,6 +119,27 @@ Deno.serve(async (req) => {
       report.push({ id: a.id, result: "error" });
     }
   }
+  // Photos de profil qui expirent : recopiées chaque semaine (ou tout de suite si l'adresse n'est pas encore la nôtre).
+  for (const a of accounts ?? []) {
+    if (!EXPIRING_AVATARS.has(a.network)) continue;
+    const checked = Date.parse(String((a.meta as Record<string, unknown> | null)?.avatar_checked_at ?? "")) || 0;
+    if (isStoredAvatar(a.avatar_url) && Date.now() - checked < 7 * DAY) continue;
+    try {
+      const token = await accessToken(db, a as AccountRow);
+      const source = await currentAvatar(a.network, a.external_id, token, a.meta as Record<string, unknown> | null);
+      const stored = source ? await persistAvatar(db, a.network, a.external_id, source) : null;
+      await db
+        .from("social_accounts")
+        .update({
+          ...(stored && isStoredAvatar(stored) ? { avatar_url: stored } : {}),
+          meta: { ...((a.meta as Record<string, unknown>) ?? {}), avatar_checked_at: new Date().toISOString() },
+        })
+        .eq("id", a.id);
+    } catch (e) {
+      console.error("avatar", a.id, e);
+    }
+  }
+
   const errors = report.filter((r) => r.result === "error" || r.result === "refresh_failed").length;
   await heartbeat(db, "refresh-tokens", errors === 0, `${report.length} compte(s) vérifié(s), ${errors} problème(s)`);
   return json({ accounts: report.length, report });

@@ -73,6 +73,28 @@ export type PostMedia = {
   /** Couverture d'une vidéo : instant choisi (ms) ou image importée. */
   cover_ms: number | null;
   cover_path: string | null;
+  /** Vidéo mixée avec une musique : fichier d'origine et réglages du mixage. */
+  source_path: string | null;
+  audio_mix: AudioMix | null;
+};
+
+/** Réglages du mixage d'une musique sur une vidéo (volumes de 0 à 1). */
+export type AudioMix = {
+  trackId: string | null;
+  title: string;
+  musicVolume: number;
+  originalVolume: number;
+  /** Instant du morceau qui démarre avec la vidéo. */
+  offsetMs: number;
+  fade: boolean;
+};
+
+/** Réglages propres à une cible. */
+export type TargetOptions = {
+  /** YouTube : Short (vertical, 3 min max) ou vidéo classique. */
+  youtube_format?: "short" | "video";
+  /** TikTok : publication directe ou brouillon dans l'app (pour ajouter un son tendance). */
+  tiktok_mode?: "direct" | "draft";
 };
 
 export type PostTarget = {
@@ -88,6 +110,7 @@ export type PostTarget = {
   attempts: number;
   next_attempt_at: string | null;
   published_at: string | null;
+  options: TargetOptions;
 };
 
 export type PostMetrics = {

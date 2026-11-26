@@ -1,4 +1,4 @@
-import type { MediaKind, SocialNetwork } from "@/lib/types";
+import type { MediaKind, SocialNetwork, TargetOptions } from "@/lib/types";
 
 export type NetworkRules = {
   id: SocialNetwork;
@@ -248,9 +248,15 @@ export function isFacebookReel(v: { durationMs?: number | null; width?: number |
   return !!v.width && !!v.height && v.height > v.width && s >= 3 && s <= 90;
 }
 
+/** Format YouTube : celui choisi, sinon Short pour une vidéo verticale de 3 min au plus. */
+export function youtubeFormat(v: { durationMs?: number | null; width?: number | null; height?: number | null }, options: TargetOptions = {}): "short" | "video" {
+  if (options.youtube_format) return options.youtube_format;
+  return !!v.width && !!v.height && v.height > v.width && (v.durationMs ?? 0) <= 180_000 ? "short" : "video";
+}
+
 export type Issue = { level: "error" | "warning"; message: string };
 
-export function checkTarget(network: SocialNetwork, caption: string, media: MediaSummary): Issue[] {
+export function checkTarget(network: SocialNetwork, caption: string, media: MediaSummary, options: TargetOptions = {}): Issue[] {
   const rules = NETWORKS[network];
   const issues: Issue[] = [];
   const images = media.filter((m) => m.kind === "image").length;
@@ -290,8 +296,15 @@ export function checkTarget(network: SocialNetwork, caption: string, media: Medi
     if (network === "facebook" && !isFacebookReel(video)) {
       issues.push({ level: "warning", message: "Publiée en vidéo classique sur la Page : un Reel Facebook doit être vertical et durer 3 à 90 s." });
     }
-    if (network === "youtube" && !(vertical && (video.durationMs ?? 0) <= 180_000)) {
-      issues.push({ level: "warning", message: "Vidéo YouTube classique : un Short doit être vertical et durer 3 min au plus." });
+    if (network === "youtube") {
+      const shortable = video.height >= video.width && (video.durationMs ?? 0) <= 180_000;
+      const format = youtubeFormat(video, options);
+      if (format === "short" && !shortable) {
+        issues.push({ level: "error", message: "Short YouTube : la vidéo doit être verticale (ou carrée) et durer 3 min au plus. Choisis « Vidéo »." });
+      }
+      if (format === "video" && shortable) {
+        issues.push({ level: "warning", message: "YouTube range d'office en Short toute vidéo verticale de 3 min au plus : pour une vidéo classique, publie-la en horizontal ou plus longue." });
+      }
     }
   }
   if (rules.requiresVideo && videos === 0) {

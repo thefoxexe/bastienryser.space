@@ -65,17 +65,24 @@ export async function publishTikTok(
   video: { bytes: Uint8Array<ArrayBuffer>; contentType: string },
   username: string | null,
   coverMs?: number,
+  draft = false,
 ) {
   const size = video.bytes.byteLength;
   // Une seule tranche : autorisée jusqu'à 64 Mo (nos vidéos sont plafonnées plus bas).
   const source_info = { source: "FILE_UPLOAD", video_size: size, chunk_size: size, total_chunk_count: 1 };
 
-  const creator = await ttOk<{ privacy_level_options?: string[] }>(token, "/v2/post/publish/creator_info/query/", {});
-  const options = creator.privacy_level_options ?? [];
-  const privacy = options.includes("PUBLIC_TO_EVERYONE") ? "PUBLIC_TO_EVERYONE" : (options[0] ?? "SELF_ONLY");
+  let privacy = "SELF_ONLY";
+  if (!draft) {
+    const creator = await ttOk<{ privacy_level_options?: string[] }>(token, "/v2/post/publish/creator_info/query/", {});
+    const options = creator.privacy_level_options ?? [];
+    privacy = options.includes("PUBLIC_TO_EVERYONE") ? "PUBLIC_TO_EVERYONE" : (options[0] ?? "SELF_ONLY");
+  }
 
-  let inbox = false;
-  let init = await tt<{ publish_id: string; upload_url: string }>(token, "/v2/post/publish/video/init/", {
+  // Brouillon : la vidéo part dans la boîte de réception TikTok, pour ajouter un son tendance dans l'app.
+  let inbox = draft;
+  let init = draft
+    ? await tt<{ publish_id: string; upload_url: string }>(token, "/v2/post/publish/inbox/video/init/", { source_info })
+    : await tt<{ publish_id: string; upload_url: string }>(token, "/v2/post/publish/video/init/", {
     post_info: {
       title: caption,
       privacy_level: privacy,

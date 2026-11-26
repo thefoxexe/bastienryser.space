@@ -44,7 +44,21 @@ export function youtubeTitle(title: string | null | undefined, caption: string) 
   return [...raw].slice(0, 100).join("").trim();
 }
 
-export async function publishYouTube(token: string, video: { bytes: Uint8Array<ArrayBuffer>; contentType: string }, title: string, description: string) {
+/** Short : on ajoute #Shorts au titre (YouTube classe aussi d'office les vidéos verticales de 3 min au plus). */
+export function shortsTitle(title: string) {
+  if (/#shorts\b/i.test(title)) return title;
+  const tag = " #Shorts";
+  return [...title].slice(0, 100 - tag.length).join("").trim() + tag;
+}
+
+export async function publishYouTube(
+  token: string,
+  video: { bytes: Uint8Array<ArrayBuffer>; contentType: string },
+  title: string,
+  description: string,
+  format: "short" | "video" = "video",
+) {
+  if (format === "short") title = shortsTitle(title);
   const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
     method: "POST",
     headers: {
@@ -73,7 +87,7 @@ export async function publishYouTube(token: string, video: { bytes: Uint8Array<A
   if (!put.ok) throw youtubeError(put.status, body);
   const id = (body as { id?: string }).id;
   if (!id) throw new NetworkError("YouTube n'a pas renvoyé l'identifiant de la vidéo.", false);
-  return { externalId: id, permalink: `https://www.youtube.com/watch?v=${id}` };
+  return { externalId: id, permalink: format === "short" ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}` };
 }
 
 export async function youtubeStats(token: string, ids: string[]) {
