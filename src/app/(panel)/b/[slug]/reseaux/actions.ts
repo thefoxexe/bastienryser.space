@@ -140,7 +140,7 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
     const { error } = await supabase.from("posts").update(postRow).eq("id", postId);
     if (error) return { error: "Enregistrement impossible." };
     // Remplace médias et cibles (le post n'a encore rien publié).
-    const { data: oldMedia } = await supabase.from("post_media").select("storage_path, cover_path, source_path").eq("post_id", postId);
+    const { data: oldMedia } = await supabase.from("post_media").select("*").eq("post_id", postId);
     await supabase.from("post_targets").delete().eq("post_id", postId);
     await supabase.from("post_media").delete().eq("post_id", postId);
     const keep = new Set(input.media.flatMap((m) => [m.storagePath, m.coverPath ?? "", m.sourcePath ?? ""]));
@@ -166,8 +166,9 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
         duration_ms: m.durationMs ?? null,
         cover_ms: m.kind === "video" && !m.coverPath ? (m.coverMs ?? null) : null,
         cover_path: m.kind === "video" ? (m.coverPath ?? null) : null,
-        source_path: m.kind === "video" ? (m.sourcePath ?? null) : null,
-        audio_mix: m.kind === "video" && m.sourcePath ? (m.audioMix ?? null) : null,
+        // Colonnes envoyées seulement quand elles servent : un post sans musique s'enregistre même si la base
+        // n'a pas encore la migration de la musique.
+        ...(m.kind === "video" && m.sourcePath ? { source_path: m.sourcePath, audio_mix: m.audioMix ?? null } : {}),
       })),
     );
     if (error) return { error: "Les images n'ont pas pu être enregistrées." };
@@ -182,7 +183,7 @@ export async function savePost(raw: SaveInput): Promise<{ error?: string; postId
           social_account_id: t.accountId,
           network: byId.get(t.accountId)!.network,
           caption: t.caption,
-          options: t.options ?? {},
+          ...(t.options && Object.keys(t.options).length ? { options: t.options } : {}),
           status: "pending",
           next_attempt_at: input.mode === "draft" ? null : scheduledAt,
         })),
@@ -264,7 +265,7 @@ export async function deletePost(formData: FormData) {
   const supabase = await createClient();
   const { data: post } = await supabase.from("posts").select("id, status, businesses(slug)").eq("id", postId).single();
   if (!post || post.status === "publishing") return;
-  const { data: media } = await supabase.from("post_media").select("storage_path, cover_path, source_path").eq("post_id", postId);
+  const { data: media } = await supabase.from("post_media").select("*").eq("post_id", postId);
   await supabase.from("posts").delete().eq("id", postId);
   const files = (media ?? []).flatMap((m) => [m.storage_path, m.cover_path, m.source_path]).filter((p): p is string => !!p);
   if (files.length) await supabase.storage.from("media").remove(files);
