@@ -18,7 +18,7 @@ import { KpiStrip } from "@/components/kpi-strip";
 import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
-import { OfficeScene } from "@/components/office/office-scene";
+import { Office3D } from "@/components/office/office-3d";
 import { officeState } from "@/lib/office";
 import { cashOverview } from "@/lib/cash";
 import { SitesSearchCard } from "@/components/search-map/cards";
@@ -75,7 +75,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       />
 
       {/* Le bureau : toi et tes agents, en direct */}
-      <OfficeScene
+      <Office3D
         initial={office}
         money={{ allTime: cash.windows.allTime.income, month: cash.windows.month.income, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value) }}
       />

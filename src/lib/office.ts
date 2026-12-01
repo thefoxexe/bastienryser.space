@@ -2,220 +2,182 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 
 /**
- * Le « bureau » de l'accueil : chaque automatisation du panel est un employé, avec son état réel
- * (au travail, en attente, en pause, en alerte) et ce qu'il a fait dans les dernières 24 heures.
+ * L'équipe du bureau : les cinq agents qui travaillent vraiment (prospection et réseaux sociaux),
+ * avec leur état réel, ce qu'ils ont fait dans les dernières 24 h et leur interrupteur.
  * Tous les chiffres viennent des tables du panel ; rien n'est simulé.
  */
 
+export type AgentId = "chercheur" | "analyste" | "commercial" | "courrier" | "community";
 export type AgentStatus = "working" | "waiting" | "idle" | "alert" | "off";
 
 export type Agent = {
-  id: string;
+  id: AgentId;
   name: string;
   role: string;
   color: string;
+  enabled: boolean;
   status: AgentStatus;
-  /** Ce que l'agent a fait dans les dernières 24 h (ou pourquoi il ne fait rien). */
+  /** Ce qu'il fait en ce moment, ou pourquoi il ne fait rien. */
   today: string;
-  /** Dernière action réelle. */
   lastAt: string | null;
   href: string;
-  /** Agent à qui il passe son travail (déplacement animé quand il produit quelque chose). */
-  handoff: string | null;
+  /** À qui il passe son travail (déplacement animé quand il vient de produire quelque chose). */
+  handoff: AgentId | "ceo" | null;
 };
 
-export type OfficeEvent = { agent: string; text: string; at: string };
+export type OfficeEvent = { agent: AgentId | "ceo"; text: string; at: string };
 
-export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; generatedAt: string };
+export type OfficeStats = { contacted30: number; replies30: number; interested: number; scheduledPosts: number; published30: number };
 
-const WORKING_MS = 12 * 60_000;
+export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: OfficeStats; generatedAt: string };
+
+export const AGENT_META: Record<AgentId, { name: string; role: string; color: string; job: string }> = {
+  chercheur: { name: "Léa", role: "Chercheuse", color: "#5b8def", job: "Cherche chaque jour des entreprises sur Google Maps (900 recherches gratuites par mois, réparties sur tous les jours)." },
+  analyste: { name: "Marc", role: "Analyste", color: "#8b6fd6", job: "Lit le site de chaque entreprise trouvée, récupère l'e-mail et écarte tes clients actuels. Gratuit, sans IA." },
+  commercial: { name: "Sofia", role: "Commerciale", color: "#e0864f", job: "Rédige avec l'IA un e-mail personnalisé et une relance, puis les envoie en semaine entre 8 h et 17 h 30, à des heures variées." },
+  courrier: { name: "Noah", role: "Courrier", color: "#3fb59a", job: "Lit les réponses, les classe (intéressé, plus tard, stop…), arrête les relances et te prévient sur ton téléphone." },
+  community: { name: "Emma", role: "Community manager", color: "#d9669b", job: "Publie tes posts programmés sur tous les réseaux, à l'heure prévue." },
+};
+
+const WORKING_MS = 15 * 60_000;
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+const recent = (iso: string | null) => !!iso && Date.now() - new Date(iso).getTime() < WORKING_MS;
 
-function statusOf(lastAt: string | null, opts: { off?: boolean; alert?: boolean; waiting?: boolean } = {}): AgentStatus {
-  if (opts.off) return "off";
-  if (opts.alert) return "alert";
-  if (lastAt && Date.now() - new Date(lastAt).getTime() < WORKING_MS) return "working";
-  if (opts.waiting) return "waiting";
-  return "idle";
+function officeHoursNow() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })
+      .formatToParts(new Date())
+      .map((p) => [p.type, p.value]),
+  );
+  const minutes = (Number(parts.hour) % 24) * 60 + Number(parts.minute);
+  return parts.weekday !== "Sat" && parts.weekday !== "Sun" && minutes >= 480 && minutes <= 1050;
 }
-
-const latest = (...dates: (string | null | undefined)[]) => dates.filter((d): d is string => !!d).sort().at(-1) ?? null;
 
 export async function officeState(prospectSlug: string | null): Promise<OfficeState> {
   const supabase = await createClient();
   const since = new Date(Date.now() - 86400_000).toISOString();
+  const since30 = new Date(Date.now() - 30 * 86400_000).toISOString();
   const count = (q: PromiseLike<{ count: number | null }>) => Promise.resolve(q).then((r) => r.count ?? 0);
-  const lastOf = (table: string, column: string, filter?: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => {
-    let q = base(table, column);
-    if (filter) q = filter(q);
-    return Promise.resolve(q.order(column, { ascending: false }).limit(1).maybeSingle()).then((r) => (r.data as Record<string, string> | null)?.[column] ?? null);
-  };
-  function base(table: string, column: string) {
-    return supabase.from(table).select(column).not(column, "is", null);
-  }
+  const lastLog = (agent: AgentId) =>
+    Promise.resolve(supabase.from("agent_logs").select("created_at, message, level").eq("agent", agent).order("created_at", { ascending: false }).limit(1).maybeSingle()).then(
+      (r) => r.data as { created_at: string; message: string; level: string } | null,
+    );
 
   const [
-    settings,
+    agentsRes,
+    settingsRes,
+    logs,
     found24,
-    foundLast,
-    analysed24,
-    analysedLast,
-    pendingAnalyse,
+    pendingRead,
+    qualified,
     toReview,
+    approved,
     sent24,
-    sentLast,
     replies24,
-    repliesLast,
     published24,
-    publishedLast,
     publishing,
-    heartbeats,
-    veilleOn,
-    veille24,
-    veilleLast,
-    checksLast,
-    downNow,
-    activity,
+    scheduled,
+    contacted30,
+    replies30,
+    interested,
+    published30,
+    recentLogs,
   ] = await Promise.all([
-    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref").eq("enabled", true),
+    supabase.from("agents").select("id, enabled"),
+    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls").eq("enabled", true),
+    Promise.all((Object.keys(AGENT_META) as AgentId[]).map(lastLog)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since)),
-    lastOf("prospects", "created_at"),
-    count(supabase.from("prospects").select("id", { count: "exact", head: true }).neq("status", "new").gte("updated_at", since)),
-    lastOf("prospects", "updated_at", (q) => q.neq("status", "new")),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "new")),
+    count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "qualified")),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "to_review")),
+    count(supabase.from("prospect_messages").select("id", { count: "exact", head: true }).eq("direction", "out").eq("status", "approved")),
     count(supabase.from("prospect_messages").select("id", { count: "exact", head: true }).eq("direction", "out").eq("status", "sent").gte("sent_at", since)),
-    lastOf("prospect_messages", "sent_at", (q) => q.eq("direction", "out").eq("status", "sent")),
     count(supabase.from("prospect_messages").select("id", { count: "exact", head: true }).eq("direction", "in").gte("sent_at", since)),
-    lastOf("prospect_messages", "sent_at", (q) => q.eq("direction", "in")),
     count(supabase.from("post_targets").select("id", { count: "exact", head: true }).eq("status", "published").gte("published_at", since)),
-    lastOf("post_targets", "published_at", (q) => q.eq("status", "published")),
     count(supabase.from("post_targets").select("id", { count: "exact", head: true }).eq("status", "publishing")),
-    supabase.from("system_heartbeats").select("job, last_run_at, last_ok, last_detail"),
-    count(supabase.from("veille_settings").select("business_id", { count: "exact", head: true }).eq("enabled", true)),
-    count(supabase.from("veille_items").select("id", { count: "exact", head: true }).eq("status", "sent").gte("sent_at", since)),
-    lastOf("veille_items", "sent_at", (q) => q.eq("status", "sent")),
-    lastOf("site_checks", "checked_at"),
-    // Dernière vérification de chaque site : en panne si elle a échoué.
-    supabase.from("site_checks").select("url, ok, checked_at").gte("checked_at", new Date(Date.now() - 30 * 60_000).toISOString()).order("checked_at", { ascending: false }).limit(200),
-    supabase.from("activity_log").select("kind, message, created_at").gte("created_at", since).order("created_at", { ascending: false }).limit(40),
+    count(supabase.from("posts").select("id", { count: "exact", head: true }).eq("status", "scheduled").gte("scheduled_at", new Date(Date.now() - 3600_000).toISOString())),
+    count(supabase.from("prospect_messages").select("id", { count: "exact", head: true }).eq("direction", "out").eq("status", "sent").eq("step", 0).gte("sent_at", since30)),
+    count(supabase.from("prospect_messages").select("id", { count: "exact", head: true }).eq("direction", "in").neq("label", "auto_reply").gte("sent_at", since30)),
+    count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "interested")),
+    count(supabase.from("post_targets").select("id", { count: "exact", head: true }).eq("status", "published").gte("published_at", since30)),
+    supabase.from("agent_logs").select("agent, message, level, created_at").gte("created_at", since).order("created_at", { ascending: false }).limit(30),
   ]);
 
-  const prospecting = (settings.data ?? []).length > 0;
-  const mailReady = (settings.data ?? []).some((s) => s.mail_status === "connected");
-  const placesReady = (settings.data ?? []).some((s) => !!s.places_key_ref);
-  const beat = new Map((heartbeats.data ?? []).map((h) => [h.job, h]));
-  const sync = beat.get("sync-connectors");
-  const latestBySite = new Map<string, boolean>();
-  for (const c of downNow.data ?? []) if (!latestBySite.has(c.url)) latestBySite.set(c.url, c.ok);
-  const down = [...latestBySite.values()].filter((ok) => !ok).length;
-  const prospectHref = prospectSlug ? `/b/${prospectSlug}/prospection` : "/";
+  const enabled = new Map((agentsRes.data ?? []).map((a) => [a.id as string, a.enabled as boolean]));
+  const isOn = (id: AgentId) => enabled.get(id) ?? true;
+  const settings = settingsRes.data ?? [];
+  const prospecting = settings.length > 0;
+  const mailReady = settings.some((s) => s.mail_status === "connected");
+  const placesReady = settings.some((s) => !!s.places_key_ref);
+  const mailError = settings.some((s) => s.mail_status === "error");
+  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const calls = settings.reduce((a, s) => a + (s.places_month === month.slice(0, 7) ? (s.places_calls ?? 0) : 0), 0);
+  const callsToday = settings.reduce((a, s) => a + (s.places_day === month ? (s.places_day_calls ?? 0) : 0), 0);
+  const [lea, marc, sofia, noah, emma] = logs;
+  const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
+  const office = officeHoursNow();
+
+  const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled">): Agent => {
+    const on = isOn(id);
+    return { id, ...AGENT_META[id], enabled: on, ...rest, status: on ? rest.status : "off", today: on ? rest.today : "Éteint depuis la page Équipe" };
+  };
 
   const agents: Agent[] = [
-    {
-      id: "chercheur",
-      name: "Léa",
-      role: "Chercheuse",
-      color: "#5b8def",
-      status: statusOf(foundLast, { off: !prospecting || !placesReady }),
-      today: !prospecting ? "Attend l'activation de la prospection" : !placesReady ? "Attend la clé Google Maps" : found24 ? `${plural(found24, "entreprise trouvée", "entreprises trouvées")} sur Google Maps` : "Réserve pleine, en veille",
-      lastAt: foundLast,
-      href: `${prospectHref}/recherches`,
+    agent("chercheur", {
+      status: !prospecting || !placesReady ? "off" : lea?.level === "error" && recent(lea.created_at) ? "alert" : calls >= 900 ? "idle" : "working",
+      today: !prospecting
+        ? "Attend l'activation de la prospection"
+        : !placesReady
+          ? "Attend la clé Google Maps"
+          : calls >= 900
+            ? "Quota gratuit du mois atteint : reprend le 1er"
+            : `${plural(found24, "entreprise trouvée", "entreprises trouvées")} en 24 h · ${callsToday} recherche${callsToday > 1 ? "s" : ""} aujourd'hui · ${calls}/900 ce mois`,
+      lastAt: lea?.created_at ?? null,
+      href: `${href}/recherches`,
       handoff: "analyste",
-    },
-    {
-      id: "analyste",
-      name: "Marc",
-      role: "Analyste",
-      color: "#8b6fd6",
-      status: statusOf(analysedLast, { off: !prospecting, waiting: pendingAnalyse > 0 }),
-      today: !prospecting ? "En pause" : analysed24 ? `${plural(analysed24, "site lu", "sites lus")} · ${pendingAnalyse} en file` : pendingAnalyse ? `${pendingAnalyse} sites à lire` : "Rien à analyser",
-      lastAt: analysedLast,
-      href: prospectHref,
+    }),
+    agent("analyste", {
+      status: !prospecting ? "off" : pendingRead > 0 ? "working" : "idle",
+      today: !prospecting ? "En pause" : pendingRead ? `${pendingRead} site${pendingRead > 1 ? "s" : ""} à lire · ${qualified} entreprise${qualified > 1 ? "s" : ""} prête${qualified > 1 ? "s" : ""}` : `File vide · ${qualified} entreprises prêtes pour la commerciale`,
+      lastAt: marc?.created_at ?? null,
+      href,
       handoff: "commercial",
-    },
-    {
-      id: "commercial",
-      name: "Sofia",
-      role: "Commerciale",
-      color: "#e0864f",
-      status: statusOf(sentLast, { off: !prospecting || !mailReady, waiting: toReview > 0 }),
-      today: !prospecting ? "En pause" : !mailReady ? "Attend la boîte mail d'envoi" : `${plural(sent24, "e-mail envoyé", "e-mails envoyés")}${toReview ? ` · ${toReview} à ta validation` : ""}`,
-      lastAt: sentLast,
-      href: prospectHref,
+    }),
+    agent("commercial", {
+      status: !prospecting || !mailReady ? "off" : mailError ? "alert" : (office && approved > 0) || recent(sofia?.created_at ?? null) ? "working" : toReview > 0 ? "waiting" : "idle",
+      today: !prospecting
+        ? "En pause"
+        : !mailReady
+          ? "Attend la boîte mail d'envoi"
+          : `${plural(sent24, "e-mail envoyé", "e-mails envoyés")} en 24 h${toReview ? ` · ${toReview} à ta validation` : ""}${!office ? " · reprend en semaine à 8 h" : ""}`,
+      lastAt: sofia?.created_at ?? null,
+      href: `${href}/boite`,
       handoff: "courrier",
-    },
-    {
-      id: "courrier",
-      name: "Noah",
-      role: "Courrier",
-      color: "#3fb59a",
-      status: statusOf(repliesLast, { off: !prospecting || !mailReady }),
-      today: !prospecting || !mailReady ? "En pause" : replies24 ? plural(replies24, "réponse triée", "réponses triées") : "Aucune réponse à trier",
-      lastAt: repliesLast,
-      href: prospectHref,
+    }),
+    agent("courrier", {
+      status: !prospecting || !mailReady ? "off" : mailError ? "alert" : recent(noah?.created_at ?? null) ? "working" : "idle",
+      today: !prospecting || !mailReady ? "En pause" : replies24 ? `${plural(replies24, "réponse triée", "réponses triées")} en 24 h` : "Surveille la boîte : aucune réponse en 24 h",
+      lastAt: noah?.created_at ?? null,
+      href: `${href}/boite`,
       handoff: "ceo",
-    },
-    {
-      id: "community",
-      name: "Emma",
-      role: "Community manager",
-      color: "#d9669b",
-      status: publishing ? "working" : statusOf(publishedLast),
-      today: publishing ? `Publie ${plural(publishing, "post", "posts")}` : published24 ? `${plural(published24, "publication", "publications")} en ligne` : "Aucune publication aujourd'hui",
-      lastAt: publishedLast,
+    }),
+    agent("community", {
+      status: emma?.level === "error" && recent(emma.created_at) ? "alert" : publishing || scheduled ? "working" : "idle",
+      today: publishing ? `Publie ${plural(publishing, "post", "posts")}` : scheduled ? `${plural(scheduled, "post programmé", "posts programmés")}${published24 ? ` · ${published24} publié${published24 > 1 ? "s" : ""} en 24 h` : ""}` : "Aucun post programmé",
+      lastAt: emma?.created_at ?? null,
       href: "/",
       handoff: null,
-    },
-    {
-      id: "data",
-      name: "Hugo",
-      role: "Données",
-      color: "#4aa3c7",
-      status: statusOf(sync?.last_run_at ?? null, { alert: sync ? !sync.last_ok : false }),
-      today: sync ? (sync.last_ok ? "Stripe, Whop, Google et Cloudflare à jour" : (sync.last_detail ?? "Synchronisation en erreur")) : "Jamais lancé",
-      lastAt: sync?.last_run_at ?? null,
-      href: "/",
-      handoff: "ceo",
-    },
-    {
-      id: "veille",
-      name: "Zoé",
-      role: "Veille TikTok",
-      color: "#c9a23c",
-      status: statusOf(veilleLast, { off: !veilleOn }),
-      today: !veilleOn ? "En pause" : veille24 ? plural(veille24, "vidéo résumée sur Telegram", "vidéos résumées sur Telegram") : "Rien de nouveau",
-      lastAt: veilleLast,
-      href: "/",
-      handoff: null,
-    },
-    {
-      id: "vigie",
-      name: "Tom",
-      role: "Vigie des sites",
-      color: "#7a8a99",
-      status: statusOf(checksLast, { alert: down > 0 }),
-      today: down ? plural(down, "site en panne", "sites en panne") : "Tous les sites répondent",
-      lastAt: checksLast,
-      href: "/",
-      handoff: down ? "ceo" : null,
-    },
+    }),
   ];
 
-  const AGENT_BY_KIND: [RegExp, string][] = [
-    [/^payment\./, "ceo"],
-    [/^prospect\.reply/, "courrier"],
-    [/^prospect\./, "commercial"],
-    [/^post\./, "community"],
-    [/^(connector|account)\./, "data"],
-    [/^veille\./, "veille"],
-    [/^site\./, "vigie"],
-  ];
-  const events: OfficeEvent[] = [];
-  for (const a of activity.data ?? []) {
-    const agent = AGENT_BY_KIND.find(([re]) => re.test(a.kind))?.[1];
-    if (agent) events.push({ agent, text: a.message, at: a.created_at });
-  }
+  const events: OfficeEvent[] = ((recentLogs.data ?? []) as { agent: AgentId; message: string; created_at: string }[])
+    .filter((l) => l.agent in AGENT_META)
+    .map((l) => ({ agent: l.agent, text: l.message, at: l.created_at }));
 
-  return { agents, events: events.slice(0, 20), generatedAt: latest(new Date().toISOString())! };
+  return {
+    agents,
+    events: events.slice(0, 20),
+    stats: { contacted30, replies30, interested, scheduledPosts: scheduled, published30 },
+    generatedAt: new Date().toISOString(),
+  };
 }

@@ -38,7 +38,50 @@ type Settings = {
   last_discovery_on: string | null;
   places_month: string | null;
   places_calls: number;
+  places_day: string | null;
+  places_day_calls: number;
+  knowledge: string;
 };
+
+type AgentId = "chercheur" | "analyste" | "commercial" | "courrier";
+
+/** Journal visible dans le panel (page Équipe), par agent. */
+async function log(db: SupabaseClient, agent: AgentId, businessId: string, message: string, level: "info" | "warn" | "error" = "info") {
+  await db.from("agent_logs").insert({ agent, business_id: businessId, level, message: message.slice(0, 1000) });
+}
+
+/** Agents allumés (page Équipe). */
+async function agentsOn(db: SupabaseClient): Promise<Set<string>> {
+  const { data } = await db.from("agents").select("id, enabled");
+  if (!data?.length) return new Set(["chercheur", "analyste", "commercial", "courrier"]);
+  return new Set(data.filter((a) => a.enabled).map((a) => a.id));
+}
+
+/** Nom d'entreprise comparable : minuscules, sans accents, sans forme juridique ni ponctuation. */
+function normName(name: string) {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(sarl|sàrl|sa|ag|gmbh|kig|klg|sagl|snc|ltd|inc|cie|co|et fils|und söhne|& co)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Clients actuels de l'entreprise (comptes de son application branchée) : jamais prospectés. */
+async function customerNames(db: SupabaseClient, businessId: string): Promise<string[]> {
+  const { data } = await db.from("connectors").select("snapshot").eq("business_id", businessId).eq("kind", "app").maybeSingle();
+  const orgs = ((data?.snapshot as { organizations?: { name?: string }[] } | null)?.organizations ?? []).map((o) => normName(o.name ?? "")).filter((n) => n.length >= 4);
+  return [...new Set(orgs)];
+}
+
+function isCustomer(name: string, customers: string[]) {
+  const n = normName(name);
+  if (n.length < 4) return false;
+  // Égalité, ou nom contenu dans l'autre s'il est assez distinctif (au moins deux mots, 8 caractères).
+  const distinctive = (x: string) => x.length >= 8 && x.includes(" ");
+  return customers.some((c) => c === n || (distinctive(c) && ` ${n} `.includes(` ${c} `)) || (distinctive(n) && ` ${c} `.includes(` ${n} `)));
+}
 
 type Lang = "fr" | "de" | "it";
 
@@ -170,7 +213,7 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
 
     let verdict: Awaited<ReturnType<typeof classifyReply>>;
     try {
-      verdict = await classifyReply({ sent: sent.body, reply: m.text, pitch: s.pitch });
+      verdict = await classifyReply({ sent: sent.body, reply: m.text, pitch: `${s.pitch}\n\n${s.knowledge}` });
     } catch {
       verdict = { label: "other", resume: "Réponse reçue (classement impossible).", suggestion: "" };
     }
@@ -187,6 +230,7 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
       error: verdict.suggestion ? `Suggestion : ${verdict.suggestion}` : null,
     });
     handled++;
+    await log(db, "courrier", s.business_id, `Réponse de ${prospect.name} classée « ${verdict.label} » : ${verdict.resume}`);
 
     if (verdict.label === "auto_reply") continue;
     if (verdict.label === "stop") {
@@ -226,7 +270,7 @@ async function slugOf(db: SupabaseClient, businessId: string) {
 
 type ProspectRow = { id: string; business_id: string; name: string; email: string | null; domain: string | null; language: Lang; status: string; stop_token: string };
 
-async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: number) {
+async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: boolean) {
   if (!officeHours()) return 0;
   const { count: today } = await db
     .from("prospect_messages")
@@ -235,7 +279,14 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: nu
     .eq("direction", "out")
     .eq("status", "sent")
     .gte("sent_at", zurichMidnightIso());
-  let room = Math.min(maxNow, s.daily_limit - (today ?? 0));
+  const remaining = s.daily_limit - (today ?? 0);
+  if (remaining <= 0) return 0;
+  // Envois répartis au hasard sur la journée de bureau : à chaque passage, la part qui reste à faire
+  // divisée par le nombre de passages restants avant 17 h 30.
+  const z = zurich();
+  const ticksLeft = Math.max(1, Math.floor((17 * 60 + 30 - (z.hour * 60 + z.minute)) / 10));
+  const expected = remaining / ticksLeft;
+  let room = manual ? Math.min(remaining, 3) : Math.min(2, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
   if (room <= 0) return 0;
 
   const { data: due } = await db
@@ -289,11 +340,13 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: nu
           else await db.from("prospect_messages").update({ scheduled_at: new Date(now.getTime() + days * 86400_000).toISOString() }).eq("id", f.id);
         }
       }
+      await log(db, "commercial", s.business_id, `${msg.step ? "Relance envoyée" : "E-mail envoyé"} à ${p.name} (${p.email})`);
       sent++;
       room--;
     } catch (e) {
       const error = e instanceof Error ? e.message.slice(0, 300) : "Envoi impossible";
       await db.from("prospect_messages").update({ status: "failed", error }).eq("id", msg.id);
+      await log(db, "commercial", s.business_id, `Envoi à ${p.name} impossible : ${error}`, "error");
       // Refus d'authentification : la boîte est à reconnecter, on arrête là.
       if (/auth|login|credentials|535|534/i.test(error)) {
         await db.from("prospect_settings").update({ mail_status: "error", mail_error: error }).eq("business_id", s.business_id);
@@ -316,113 +369,165 @@ async function seedSearches(db: SupabaseClient, businessId: string) {
   return rows.length;
 }
 
-async function discover(db: SupabaseClient, s: Settings, key: string, deadline: number) {
+async function discover(db: SupabaseClient, s: Settings, key: string, customers: string[], manual: boolean) {
   // Aucune recherche : le chercheur prépare lui-même la liste (métiers du bâtiment × villes des trois régions).
   const { count: searchCount } = await db.from("prospect_searches").select("id", { count: "exact", head: true }).eq("business_id", s.business_id);
-  if (!searchCount) await seedSearches(db, s.business_id);
+  if (!searchCount) {
+    const n = await seedSearches(db, s.business_id);
+    await log(db, "chercheur", s.business_id, `Liste de recherches préparée : ${n} métiers × villes.`);
+  }
 
-  // Compteur du mois : au-delà du plafond, plus aucune recherche jusqu'au mois suivant.
-  const month = zurich().day.slice(0, 7);
-  let calls = s.places_month === month ? s.places_calls : 0;
-  if (calls >= PLACES_MONTHLY_CAP) return 0;
+  // Budget : 900 recherches par mois (part gratuite de Google), réparties en parts égales sur les jours restants,
+  // et sur les heures de chaque jour, week-end compris (le week-end remplit la réserve).
+  const day = zurich().day;
+  const month = day.slice(0, 7);
+  const monthCalls = s.places_month === month ? s.places_calls : 0;
+  if (monthCalls >= PLACES_MONTHLY_CAP) return 0;
+  const dayCalls = s.places_day === day ? s.places_day_calls : 0;
+  const [y, m, d] = day.split("-").map(Number);
+  const daysLeft = new Date(Date.UTC(y, m, 0)).getUTCDate() - d + 1;
+  const dailyBudget = Math.max(1, Math.floor((PLACES_MONTHLY_CAP - monthCalls + dayCalls) / daysLeft));
+  const z = zurich();
+  const allowedSoFar = Math.ceil((dailyBudget * (z.hour * 60 + z.minute + 10)) / 1440);
+  if (!manual && dayCalls >= allowedSoFar) return 0;
+  if (dayCalls >= dailyBudget) return 0;
 
-  // Rythme : au plus un passage de recherche par heure, et seulement quand la réserve baisse.
-  const { data: lastRun } = await db.from("prospect_searches").select("last_run_at").eq("business_id", s.business_id).not("last_run_at", "is", null).order("last_run_at", { ascending: false }).limit(1).maybeSingle();
-  if (lastRun?.last_run_at && Date.now() - new Date(lastRun.last_run_at).getTime() < 60 * 60_000) return 0;
-
-  const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "to_review"]);
-  const target = s.daily_limit * 2;
-  if ((stock ?? 0) >= target) return 0;
-
-  const { data: searches } = await db
+  const { data: q } = await db
     .from("prospect_searches")
     .select("id, query, language, page_token, found")
     .eq("business_id", s.business_id)
     .eq("enabled", true)
     .eq("exhausted", false)
     .order("last_run_at", { ascending: true, nullsFirst: true })
-    .limit(2);
-  let added = 0;
-  for (const q of searches ?? []) {
-    if (Date.now() > deadline || (stock ?? 0) + added >= target || calls >= PLACES_MONTHLY_CAP) break;
-    calls++;
-    await db.from("prospect_settings").update({ places_month: month, places_calls: calls }).eq("business_id", s.business_id);
-    const { places, nextPageToken } = await searchPlaces(key, q.query, q.language, q.page_token);
-    let fresh = 0;
-    for (const pl of places) {
-      const domain = domainOf(pl.website);
-      if (domain && (await suppressed(db, s.business_id, null, domain))) continue;
-      const { error, data } = await db
-        .from("prospects")
-        .insert({
-          business_id: s.business_id,
-          search_id: q.id,
-          place_id: pl.placeId,
-          name: pl.name,
-          category: pl.category,
-          address: pl.address,
-          city: pl.city,
-          website: pl.website,
-          domain,
-          phone: pl.phone,
-          rating: pl.rating,
-          reviews: pl.reviews,
-          language: q.language,
-          // Sans site, pas d'e-mail à trouver : l'entreprise reste dans la liste « à appeler ».
-          status: pl.website ? "new" : "no_email",
-        })
-        .select("id")
-        .maybeSingle();
-      if (!error && data) fresh++;
-    }
-    added += fresh;
-    await db
-      .from("prospect_searches")
-      .update({ page_token: nextPageToken, exhausted: !nextPageToken, found: (q.found ?? 0) + fresh, last_run_at: new Date().toISOString() })
-      .eq("id", q.id);
+    .limit(1)
+    .maybeSingle();
+  if (!q) {
+    await log(db, "chercheur", s.business_id, "Toutes les recherches sont épuisées : régénère la liste dans Prospection → Recherches.", "warn");
+    return 0;
   }
-  return added;
+  await db
+    .from("prospect_settings")
+    .update({ places_month: month, places_calls: monthCalls + 1, places_day: day, places_day_calls: dayCalls + 1 })
+    .eq("business_id", s.business_id);
+  const { places, nextPageToken } = await searchPlaces(key, q.query, q.language, q.page_token);
+  let fresh = 0;
+  let known = 0;
+  for (const pl of places) {
+    const domain = domainOf(pl.website);
+    if (domain && (await suppressed(db, s.business_id, null, domain))) continue;
+    const customer = isCustomer(pl.name, customers);
+    const { error, data } = await db
+      .from("prospects")
+      .insert({
+        business_id: s.business_id,
+        search_id: q.id,
+        place_id: pl.placeId,
+        name: pl.name,
+        category: pl.category,
+        address: pl.address,
+        city: pl.city,
+        website: pl.website,
+        domain,
+        phone: pl.phone,
+        rating: pl.rating,
+        reviews: pl.reviews,
+        language: q.language,
+        // Déjà client : gardé pour ne jamais le contacter. Sans site : liste « à appeler ».
+        status: customer ? "customer" : pl.website ? "new" : "no_email",
+      })
+      .select("id")
+      .maybeSingle();
+    if (!error && data) fresh++;
+    else known++;
+  }
+  await db
+    .from("prospect_searches")
+    .update({ page_token: nextPageToken, exhausted: !nextPageToken, found: (q.found ?? 0) + fresh, last_run_at: new Date().toISOString() })
+    .eq("id", q.id);
+  await log(
+    db,
+    "chercheur",
+    s.business_id,
+    `« ${q.query} » : ${fresh} nouvelle${fresh > 1 ? "s" : ""} entreprise${fresh > 1 ? "s" : ""}${known ? `, ${known} déjà connue${known > 1 ? "s" : ""}` : ""} (recherche ${monthCalls + 1}/${PLACES_MONTHLY_CAP} du mois).`,
+  );
+  return fresh;
 }
 
 // ---------------------------------------------------------------------------
 // 4. Analyse et rédaction
 // ---------------------------------------------------------------------------
 
-async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: number) {
+/** Analyste (gratuit) : lit le site, trouve l'e-mail, garde un extrait pour le commercial. */
+async function readSites(db: SupabaseClient, s: Settings, customers: string[], deadline: number, max: number) {
   const { data: list } = await db
     .from("prospects")
-    .select("id, business_id, name, category, city, website, domain, rating, reviews, language")
+    .select("id, name, website, domain")
     .eq("business_id", s.business_id)
     .eq("status", "new")
     .order("created_at")
     .limit(max);
+  let qualified = 0;
+  for (const p of list ?? []) {
+    if (Date.now() > deadline) break;
+    const now = new Date().toISOString();
+    if (isCustomer(p.name, customers)) {
+      await db.from("prospects").update({ status: "customer", updated_at: now }).eq("id", p.id);
+      await log(db, "analyste", s.business_id, `${p.name} est déjà client : jamais contacté.`);
+      continue;
+    }
+    try {
+      const site = await readSite(p.website ?? "");
+      if (!site.email) {
+        await db.from("prospects").update({ status: "no_email", updated_at: now }).eq("id", p.id);
+        await log(db, "analyste", s.business_id, `${p.name} : pas d'e-mail public, ajouté à la liste à appeler.`);
+        continue;
+      }
+      if (await suppressed(db, s.business_id, site.email, p.domain)) {
+        await db.from("prospects").update({ email: site.email, status: "unsubscribed", updated_at: now }).eq("id", p.id);
+        continue;
+      }
+      await db.from("prospects").update({ email: site.email, site_text: site.text, status: "qualified", updated_at: now }).eq("id", p.id);
+      await log(db, "analyste", s.business_id, `${p.name} : site lu, e-mail ${site.email}.`);
+      qualified++;
+    } catch (e) {
+      const error = e instanceof Error ? e.message.slice(0, 300) : "Lecture impossible";
+      await db.from("prospects").update({ status: "error", error, updated_at: now }).eq("id", p.id);
+    }
+  }
+  return qualified;
+}
+
+/** Commercial (IA) : rédige seulement ce qu'il faut pour les envois à venir (réserve = 2 jours d'envoi). */
+async function writeSequences(db: SupabaseClient, s: Settings, deadline: number, max: number) {
+  const { count: pool } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["to_review", "approved"]);
+  const need = Math.min(max, s.daily_limit * 2 - (pool ?? 0));
+  if (need <= 0) return 0;
+  const { data: list } = await db
+    .from("prospects")
+    .select("id, name, category, city, website, rating, reviews, language, site_text")
+    .eq("business_id", s.business_id)
+    .eq("status", "qualified")
+    .order("reviews", { ascending: false, nullsFirst: false })
+    .order("created_at")
+    .limit(need);
   let drafted = 0;
   for (const p of list ?? []) {
     if (Date.now() > deadline) break;
     try {
-      const site = await readSite(p.website ?? "");
-      if (!site.email) {
-        await db.from("prospects").update({ status: "no_email", updated_at: new Date().toISOString() }).eq("id", p.id);
-        continue;
-      }
-      if (await suppressed(db, s.business_id, site.email, p.domain)) {
-        await db.from("prospects").update({ email: site.email, status: "unsubscribed", updated_at: new Date().toISOString() }).eq("id", p.id);
-        continue;
-      }
       const draft = await draftSequence({
         language: p.language as Lang,
         pitch: s.pitch,
+        knowledge: s.knowledge,
         signature: s.signature,
         senderName: s.mail_from_name || "",
         followups: Math.min(2, s.followup_days.length),
         company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
-        siteText: site.text,
+        siteText: p.site_text ?? "",
       });
       const relevant = draft.pertinent && draft.score >= 40;
       await db
         .from("prospects")
         .update({
-          email: site.email,
           score: draft.score,
           summary: draft.resume.slice(0, 500),
           angle: draft.angle.slice(0, 500),
@@ -430,7 +535,10 @@ async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: n
           updated_at: new Date().toISOString(),
         })
         .eq("id", p.id);
-      if (!relevant) continue;
+      if (!relevant) {
+        await log(db, "commercial", s.business_id, `${p.name} écarté : hors cible (${draft.resume.slice(0, 160)}).`);
+        continue;
+      }
       await db.from("prospect_messages").insert(
         draft.emails.map((e, step) => ({
           prospect_id: p.id,
@@ -444,13 +552,28 @@ async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: n
           scheduled_at: step === 0 && s.mode === "auto" ? new Date().toISOString() : null,
         })),
       );
+      await log(db, "commercial", s.business_id, `E-mail rédigé pour ${p.name} (score ${draft.score})${s.mode === "auto" ? "" : " : à valider"}.`);
       drafted++;
     } catch (e) {
-      const error = e instanceof Error ? e.message.slice(0, 300) : "Analyse impossible";
-      await db.from("prospects").update({ status: "error", error, updated_at: new Date().toISOString() }).eq("id", p.id);
+      const error = e instanceof Error ? e.message.slice(0, 300) : "Rédaction impossible";
+      await log(db, "commercial", s.business_id, `Rédaction pour ${p.name} impossible : ${error}`, "error");
+      // Erreur passagère de l'IA : le prospect reste « qualifié » et sera repris au prochain passage.
+      if (/ANTHROPIC|clé|key|401|403/i.test(error)) break;
     }
   }
   return drafted;
+}
+
+/** Un prospect devenu client entre-temps : plus aucun envoi. */
+async function stopNewCustomers(db: SupabaseClient, s: Settings, customers: string[]) {
+  if (!customers.length) return;
+  const { data } = await db.from("prospects").select("id, name").eq("business_id", s.business_id).in("status", ["qualified", "to_review", "approved", "contacted"]).limit(2000);
+  for (const p of data ?? []) {
+    if (!isCustomer(p.name, customers)) continue;
+    await db.from("prospects").update({ status: "customer", updated_at: new Date().toISOString() }).eq("id", p.id);
+    await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", p.id).in("status", ["draft", "approved"]);
+    await log(db, "commercial", s.business_id, `${p.name} est devenu client : envois arrêtés.`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -460,29 +583,39 @@ async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: n
 async function tick(db: SupabaseClient, s: Settings, only?: string) {
   const deadline = Date.now() + BUDGET_MS;
   const report: Record<string, number | string> = {};
+  const on = await agentsOn(db);
+  const manual = !!only;
   const box = await mailBox(db, s);
+  const customers = await customerNames(db, s.business_id);
+  await stopNewCustomers(db, s, customers);
 
-  if (box && (!only || only === "inbox")) {
+  if (box && on.has("courrier") && (!only || only === "inbox")) {
     try {
       report.replies = await processInbox(db, s, box);
     } catch (e) {
       report.inbox_error = e instanceof Error ? e.message : "Lecture impossible";
+      await log(db, "courrier", s.business_id, `Lecture de la boîte impossible : ${report.inbox_error}`, "error");
     }
   }
-  if (box && (!only || only === "send")) report.sent = await sendDue(db, s, box, 3);
+  if (box && on.has("commercial") && (!only || only === "send")) report.sent = await sendDue(db, s, box, manual);
 
-  if (!only || only === "discover") {
+  if (on.has("chercheur") && (!only || only === "discover")) {
     const key = s.places_key_ref ? await readToken(db, s.places_key_ref) : null;
     if (key) {
       try {
-        report.found = await discover(db, s, key, deadline - 50_000);
+        report.found = await discover(db, s, key, customers, manual);
       } catch (e) {
         report.discover_error = e instanceof Error ? e.message : "Recherche impossible";
+        await log(db, "chercheur", s.business_id, String(report.discover_error), "error");
         if (e instanceof PlacesError) await logActivity(db, { business_id: s.business_id, kind: "prospect.error", message: String(report.discover_error) });
       }
     }
   }
-  if (!only || only === "analyse") report.drafted = await analyse(db, s, deadline, only === "analyse" ? 8 : 4);
+  if (on.has("analyste") && (!only || only === "analyse")) report.qualified = await readSites(db, s, customers, deadline - 40_000, only ? 12 : 6);
+  if (on.has("commercial") && (!only || only === "analyse" || only === "write")) report.drafted = await writeSequences(db, s, deadline, only ? 6 : 3);
+
+  // Journal : on garde 30 jours.
+  if (Math.random() < 0.02) await db.from("agent_logs").delete().lt("created_at", new Date(Date.now() - 30 * 86400_000).toISOString());
   return report;
 }
 

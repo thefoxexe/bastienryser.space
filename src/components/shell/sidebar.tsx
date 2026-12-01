@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { FolderKanban, LayoutGrid, LogOut, Menu, Plus, Settings, X } from "lucide-react";
+import { FolderKanban, LayoutGrid, LogOut, Menu, Plus, Settings, Users, X } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
 import { cn } from "@/components/ui/cn";
@@ -59,6 +59,9 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto px-3 pb-4 pt-2">
         <NavLink href="/" active={pathname === "/"} icon={<LayoutGrid />} badge={alerts}>
           Tableau de bord
+        </NavLink>
+        <NavLink href="/equipe" active={pathname === "/equipe"} icon={<Users />}>
+          Équipe
         </NavLink>
         <NavLink href="/projets" active={pathname === "/projets"} icon={<FolderKanban />} badge={dueTasks}>
           Projets

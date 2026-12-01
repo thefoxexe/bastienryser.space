@@ -63,6 +63,7 @@ const draftSchema = (followups: number) => ({
 export async function draftSequence(input: {
   language: "fr" | "de" | "it";
   pitch: string;
+  knowledge: string;
   signature: string;
   senderName: string;
   company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
@@ -74,6 +75,9 @@ export async function draftSequence(input: {
     `Tu rédiges un premier e-mail de prise de contact à une entreprise précise${input.followups ? `, puis ${input.followups === 1 ? "une relance" : `${input.followups} relances`}` : ""}, comme une vraie personne qui a regardé leur site.`,
     "Ce que tu proposes (en ses mots) :",
     input.pitch.trim() || "(non précisé)",
+    "",
+    input.knowledge.trim() ? `Fiche complète du produit (seule source autorisée pour les fonctionnalités, prix et offres) :\n${input.knowledge.trim().slice(0, 9000)}\n` : "",
+    "Choisis dans la fiche les 1 ou 2 éléments qui répondent le mieux à ce que fait cette entreprise (son métier, sa taille, ce qu'on voit sur son site) ; ne récite pas toute la fiche.",
     "",
     "Règles strictes :",
     "- Personnel et précis : une phrase qui montre que tu connais leur entreprise (métier, ville, un détail réel tiré de leur site). Jamais de flatterie creuse.",

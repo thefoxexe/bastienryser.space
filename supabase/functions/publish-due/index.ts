@@ -50,6 +50,12 @@ Deno.serve(async (req) => {
   const db = adminClient();
 
   await db.rpc("release_stale_targets");
+  // Emma (community manager) éteinte depuis la page Équipe : les publications attendent qu'on la rallume.
+  const { data: agent } = await db.from("agents").select("enabled").eq("id", "community").maybeSingle();
+  if (agent && !agent.enabled) {
+    await heartbeat(db, "publish-due", true, "Community manager en pause");
+    return json({ processed: 0, paused: true });
+  }
   const { data: claimed, error } = await db.rpc("claim_due_targets", { p_limit: BATCH });
   if (error) {
     console.error("claim", error);
@@ -235,6 +241,11 @@ async function processTarget(db: ReturnType<typeof adminClient>, target: Target)
       .eq("id", target.id);
 
     const kind = video ? "Vidéo" : files.length > 1 ? "Carrousel" : files.some((f) => f.kind === "pdf") ? "Document" : files.length === 1 ? "Post" : "Texte";
+    await db.from("agent_logs").insert({
+      agent: "community",
+      business_id: post.business_id,
+      message: `${kind} publié sur ${LABEL[target.network] ?? target.network} (${businessName})${post.title ? ` : ${post.title}` : ""}`.slice(0, 1000),
+    });
     await logActivity(db, {
       business_id: post.business_id,
       kind: "post.published",
@@ -266,6 +277,12 @@ async function processTarget(db: ReturnType<typeof adminClient>, target: Target)
     }
 
     await db.from("post_targets").update({ status: "failed", locked_at: null, error_message: err.message }).eq("id", target.id);
+    await db.from("agent_logs").insert({
+      agent: "community",
+      business_id: post?.business_id ?? account?.business_id ?? null,
+      level: "error",
+      message: `Échec sur ${LABEL[target.network] ?? target.network} (${businessName}) : ${err.message}`.slice(0, 1000),
+    });
     await logActivity(db, {
       business_id: post?.business_id ?? account?.business_id ?? null,
       kind: "post.failed",
