@@ -34,10 +34,13 @@ function isDark() {
   return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 < 100;
 }
 
-export type OfficeMoney = { allTime: number; month: number; mrr: number | null; cumulative: number[] };
+export type OfficeMoney = { allTime: number; month: number; mrr: number | null; cumulative: number[]; /** Nom du business : l'écran affiche son argent net. */ business?: string };
 
 function screenData(money: OfficeMoney, state: OfficeState): ScreenData {
   return {
+    title: money.business ? `Argent net · ${money.business}` : "Argent net",
+    allTimeLabel: "Net depuis toujours",
+    monthLabel: "Net ce mois",
     allTime: chf(money.allTime),
     month: chf(money.month),
     mrr: money.mrr ? chf(money.mrr) : null,
@@ -56,7 +59,7 @@ function screenData(money: OfficeMoney, state: OfficeState): ScreenData {
  * des agents. Chaque agent est une automatisation réelle ; son état est relu toutes les 30 secondes.
  */
 const BOARD_NAMES: Record<string, string> = {
-  perf: "Argent encaissé",
+  perf: "Argent net",
   prospection: "Prospection",
   reseaux: "Posts",
   web: "Recherches Google",

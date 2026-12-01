@@ -5,7 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 export type EngineAgent = { id: string; name: string; color: string; status: "working" | "waiting" | "idle" | "alert" | "off" };
-export type ScreenData = { allTime: string; month: string; mrr: string | null; kpis: { label: string; value: string }[]; spark: number[] };
+export type ScreenData = { title?: string; allTimeLabel?: string; monthLabel?: string; allTime: string; month: string; mrr: string | null; kpis: { label: string; value: string }[]; spark: number[] };
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
 export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
@@ -354,16 +354,16 @@ function bigScreenTexture(data: ScreenData, dark: boolean) {
   const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
   x.fillStyle = "#8b9196";
   x.font = `600 30px ${font}`;
-  x.fillText("ARGENT ENCAISSÉ", 64, 84);
+  x.fillText((data.title ?? "Argent encaissé").toUpperCase(), 64, 84);
   x.fillStyle = "#9aa0a6";
   x.font = `500 32px ${font}`;
-  x.fillText("Encaissé depuis toujours", 64, 160);
+  x.fillText(data.allTimeLabel ?? "Encaissé depuis toujours", 64, 160);
   x.fillStyle = "#ffffff";
   x.font = `700 118px ${font}`;
   x.fillText(data.allTime, 60, 280);
   x.font = `500 34px ${font}`;
   x.fillStyle = "#9aa0a6";
-  x.fillText("Ce mois", 64, 350);
+  x.fillText(data.monthLabel ?? "Ce mois", 64, 350);
   x.fillStyle = "#3ddc70";
   x.font = `700 46px ${font}`;
   x.fillText(data.month, 64, 404);

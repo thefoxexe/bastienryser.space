@@ -16,6 +16,7 @@ import { VeilleOverview } from "./veille-overview";
 import { AppSummary } from "@/components/app-summary";
 import { SearchMapCard } from "@/components/search-map/cards";
 import { businessWorld } from "@/lib/web-world";
+import { OfficeSection } from "@/components/office/office-section";
 
 export async function generateMetadata({ params }: PageProps<"/b/[slug]">): Promise<Metadata> {
   const { slug } = await params;
@@ -56,6 +57,8 @@ export default async function BusinessOverview({ params, searchParams }: PagePro
 
   return (
     <Page>
+      {/* Business avec son équipe d'agents (prospection) : le bureau 3D d'abord. */}
+      {business.modules.includes("prospection") ? <OfficeSection business={business} /> : null}
       {/* Le même tableau de bord que l'accueil, avec les seuls chiffres de ce business. */}
       <KpiStrip businesses={[business]} business={business} period={period} base={`/b/${business.slug}`} />
       <AppSummary businessId={business.id} slug={business.slug} />

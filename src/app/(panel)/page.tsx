@@ -9,15 +9,10 @@ import { Page } from "@/components/shell/page";
 import { Button, ButtonLink, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { listAlerts } from "@/lib/alerts";
-import { listActivity, listBusinesses, listPosts, metricsLast30Days, type PostSummary } from "@/lib/data";
+import { listActivity, listBusinesses, listPosts, type PostSummary } from "@/lib/data";
 import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
-import { Office3D } from "@/components/office/office-3d";
-import { wallBoards } from "@/components/office/boards";
-import { visitorSeries } from "@/components/kpi-strip";
-import { metricSeries } from "@/lib/metrics";
-import { officeState } from "@/lib/office";
 import { cashOverview } from "@/lib/cash";
 import { formatDate, formatTime, TIME_ZONE, zurichDayKey } from "@/lib/format";
 import { NETWORKS } from "@/lib/social/networks";
@@ -28,40 +23,14 @@ export const metadata: Metadata = { title: "Tableau de bord" };
 export default async function DashboardPage() {
   const now = new Date();
   const in14 = new Date(now.getTime() + 14 * 86400_000);
-  const [businesses, alerts, upcoming, recent, metrics, activity] = await Promise.all([
+  const [businesses, alerts, upcoming, recent, activity] = await Promise.all([
     listBusinesses(),
     listAlerts(),
     listPosts({ statuses: ["scheduled", "publishing"], from: new Date(now.getTime() - 3600_000).toISOString(), to: in14.toISOString(), order: "scheduled_asc", limit: 200 }),
     listPosts({ statuses: ["published", "partial", "failed"], limit: 30 }),
-    metricsLast30Days(),
     listActivity({ limit: 15 }),
   ]);
-  const [cash, tasks, office] = await Promise.all([
-    cashOverview(businesses),
-    listOpenTasks({ limit: 6 }),
-    officeState(businesses.find((b) => b.modules.includes("prospection"))?.slug ?? null),
-  ]);
-  const [visits, clicks, impressions] = await Promise.all([
-    visitorSeries(businesses, 30),
-    metricSeries({ metric: "search_clicks", trimTrailing: true, days: 30 }),
-    metricSeries({ metric: "search_impressions", trimTrailing: true, days: 30 }),
-  ]);
-  const total = (vals: (number | null)[]) => (vals.some((v) => v !== null) ? vals.reduce<number>((a, v) => a + (v ?? 0), 0) : null);
-  const sumOf = (s: { value: number }[] | null) => (s ? s.reduce((a, p) => a + p.value, 0) : null);
-  const boards = wallBoards(
-    {
-      social: {
-        posts: metrics.reduce((a, m) => a + m.posts, 0),
-        reach: total(metrics.map((m) => m.reach)),
-        interactions: total(metrics.map((m) => m.interactions)),
-        followers: total(metrics.map((m) => m.followers)),
-      },
-      search: { clicks: sumOf(clicks), impressions: sumOf(impressions), visits: sumOf(visits), spark: (clicks ?? []).map((p) => p.value) },
-    },
-    office.stats,
-  );
-  const brandBiz = businesses.find((b) => b.modules.includes("prospection")) ?? businesses[0];
-
+  const [cash, tasks] = await Promise.all([cashOverview(businesses), listOpenTasks({ limit: 6 })]);
   const byId = new Map(businesses.map((b) => [b.id, b]));
   const bizMap = new Map(businesses.map((b) => [b.id, { name: b.name, color: b.color }]));
   const helloRaw = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" }).format(now);
@@ -85,20 +54,6 @@ export default async function DashboardPage() {
             </ButtonLink>
           ) : null
         }
-      />
-
-      {/* Le bureau : toi et tes agents, en direct */}
-      <Office3D
-        initial={office}
-        boards={boards}
-        brand={{
-          name: brandBiz?.name ?? "Bastien's Space",
-          color: brandBiz?.color ?? "#5b8def",
-          logoUrl: brandBiz?.logo_url ?? null,
-          // Logo officiel complet, version claire pour le mur sombre (fichier du panel, même origine).
-          wordmarkUrl: brandBiz?.slug === "cantia" ? "/brands/cantia-light.png" : null,
-        }}
-        money={{ allTime: cash.windows.allTime.income, month: cash.windows.month.income, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value) }}
       />
 
       {/* L'argent d'abord : tous business, en CHF */}
