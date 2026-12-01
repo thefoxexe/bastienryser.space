@@ -38,7 +38,7 @@ export type Draft = {
   emails: { subject: string; body: string }[];
 };
 
-const DRAFT_SCHEMA = {
+const draftSchema = (followups: number) => ({
   type: "object",
   additionalProperties: false,
   required: ["pertinent", "score", "resume", "angle", "emails"],
@@ -49,7 +49,7 @@ const DRAFT_SCHEMA = {
     angle: { type: "string", description: "Le point précis de leur façon de travailler sur lequel le message s'appuie." },
     emails: {
       type: "array",
-      description: "Exactement 3 messages : le premier e-mail, puis deux relances courtes.",
+      description: followups ? `Exactement ${followups + 1} messages : le premier e-mail, puis ${followups === 1 ? "une relance courte" : `${followups} relances courtes`}.` : "Exactement 1 message : le premier e-mail.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -58,7 +58,7 @@ const DRAFT_SCHEMA = {
       },
     },
   },
-};
+});
 
 export async function draftSequence(input: {
   language: "fr" | "de" | "it";
@@ -67,20 +67,21 @@ export async function draftSequence(input: {
   senderName: string;
   company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
   siteText: string;
+  followups: number;
 }): Promise<Draft> {
   const system = [
     `Tu es le commercial d'une petite entreprise suisse. Tu écris en ${LANG[input.language]}.`,
-    "Tu rédiges un premier e-mail de prise de contact à une entreprise précise, puis deux relances, comme une vraie personne qui a regardé leur site.",
+    `Tu rédiges un premier e-mail de prise de contact à une entreprise précise${input.followups ? `, puis ${input.followups === 1 ? "une relance" : `${input.followups} relances`}` : ""}, comme une vraie personne qui a regardé leur site.`,
     "Ce que tu proposes (en ses mots) :",
     input.pitch.trim() || "(non précisé)",
     "",
     "Règles strictes :",
     "- Personnel et précis : une phrase qui montre que tu connais leur entreprise (métier, ville, un détail réel tiré de leur site). Jamais de flatterie creuse.",
     "- N'invente rien : aucun fait, chiffre, client ou résultat qui n'est ni dans leur site ni dans la proposition. Pas de faux prénom de destinataire.",
-    "- Court : 60 à 110 mots pour le premier e-mail, 30 à 60 pour chaque relance. Texte brut, pas de liste à puces, pas de gras, pas d'emoji.",
+    "- Court : 60 à 110 mots pour le premier e-mail, 30 à 60 pour une relance. Texte brut, pas de liste à puces, pas de gras, pas d'emoji.",
     "- Un seul appel à l'action simple, sous forme de question (ex. « Je vous montre en 10 minutes ? »). Au plus un lien, seulement s'il figure dans la proposition.",
     "- Objet court (3 à 7 mots), naturel, sans majuscules partout ni point d'exclamation, pas trompeur (pas de « Re: »).",
-    "- Relances : se rattachent au premier message sans le répéter, apportent un angle ou un bénéfice différent ; la dernière est polie et donne une porte de sortie.",
+    "- Relance : se rattache au premier message sans le répéter, apporte un angle ou un bénéfice différent ; la dernière est polie et donne une porte de sortie.",
     "- Ne mets ni signature ni lien de désinscription : ils sont ajoutés automatiquement.",
     `- Formule d'appel neutre (« Bonjour, » / « Grüezi, » / « Buongiorno, ») et termine par une formule de politesse courte suivie de « ${input.senderName} ».`,
     "- Si l'entreprise n'est clairement pas une cible, mets pertinent à false (rédige quand même les messages).",
@@ -96,8 +97,8 @@ export async function draftSequence(input: {
     "Contenu de leur site (extrait) :",
     input.siteText.slice(0, 7000) || "(site illisible)",
   ].join("\n");
-  const draft = await claudeJson<Draft>(system, user, DRAFT_SCHEMA, 2500);
-  draft.emails = (draft.emails ?? []).slice(0, 3).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
+  const draft = await claudeJson<Draft>(system, user, draftSchema(input.followups), 2500);
+  draft.emails = (draft.emails ?? []).slice(0, input.followups + 1).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
   if (!draft.emails.length) throw new Error("Claude n'a rédigé aucun message.");
   draft.score = Math.max(0, Math.min(100, Math.round(draft.score)));
   return draft;

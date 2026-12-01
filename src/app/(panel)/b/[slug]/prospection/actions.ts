@@ -27,8 +27,10 @@ const settingsSchema = z.object({
   slug: z.string().min(1),
   mode: z.enum(["review", "auto"]),
   dailyLimit: z.coerce.number().int().min(1, "Au moins 1 e-mail par jour.").max(60, "60 e-mails par jour au plus (au-delà, la boîte finit en spam)."),
-  followup1: z.coerce.number().int().min(1).max(30),
-  followup2: z.coerce.number().int().min(2).max(45),
+  followups: z.coerce.number().int().min(0).max(2),
+  // Champs désactivés (moins de relances) : non envoyés par le formulaire, valeurs par défaut.
+  followup1: z.coerce.number().int().min(1).max(30).catch(4),
+  followup2: z.coerce.number().int().min(2).max(45).catch(9),
   pitch: z.string().max(4000, "Proposition trop longue (4000 caractères au plus)."),
   signature: z.string().max(1000, "Signature trop longue."),
 });
@@ -38,7 +40,7 @@ export async function saveSettings(_prev: FormState, formData: FormData): Promis
   const parsed = settingsSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
   const d = parsed.data;
-  if (d.followup2 <= d.followup1) return { error: "La deuxième relance doit venir après la première." };
+  if (d.followups === 2 && d.followup2 <= d.followup1) return { error: "La deuxième relance doit venir après la première." };
   const enabled = formData.get("enabled") === "on";
   if (enabled && d.pitch.trim().length < 40) return { error: "Décris ce que tu proposes (au moins quelques phrases) avant d'activer les agents." };
   const supabase = await createClient();
@@ -47,7 +49,7 @@ export async function saveSettings(_prev: FormState, formData: FormData): Promis
     enabled,
     mode: d.mode,
     daily_limit: d.dailyLimit,
-    followup_days: [d.followup1, d.followup2],
+    followup_days: [d.followup1, d.followup2].slice(0, d.followups),
     pitch: d.pitch.trim(),
     signature: d.signature.trim(),
     updated_at: new Date().toISOString(),
@@ -115,33 +117,14 @@ export async function addSearch(_prev: FormState, formData: FormData): Promise<F
   return { ok: true, nonce: Date.now() };
 }
 
-const TRADES: Record<"fr" | "de" | "it", string[]> = {
-  fr: ["menuisier", "charpentier", "électricien", "installateur sanitaire", "chauffagiste", "peintre en bâtiment", "carreleur", "maçonnerie", "couvreur", "paysagiste", "plâtrier peintre", "ferblantier", "entreprise de construction", "entreprise de rénovation"],
-  de: ["Schreinerei", "Zimmerei", "Elektroinstallationen", "Sanitär", "Heizungsinstallateur", "Malergeschäft", "Plattenleger", "Bauunternehmung", "Dachdecker", "Gartenbau", "Gipsergeschäft", "Spenglerei", "Renovationen", "Metallbau"],
-  it: ["falegnameria", "elettricista", "impianti sanitari", "riscaldamento", "pittore edile", "piastrellista", "impresa edile", "giardiniere", "lattoniere", "ristrutturazioni"],
-};
-const CITIES: Record<"fr" | "de" | "it", string[]> = {
-  fr: ["Lausanne", "Genève", "Sion", "Fribourg", "Neuchâtel", "Yverdon-les-Bains", "Montreux", "Martigny", "Bulle", "Delémont", "Nyon", "Morges", "Monthey", "La Chaux-de-Fonds"],
-  de: ["Zürich", "Bern", "Basel", "Luzern", "St. Gallen", "Winterthur", "Aarau", "Zug", "Thun", "Biel", "Chur", "Olten", "Baden", "Schaffhausen", "Solothurn"],
-  it: ["Lugano", "Bellinzona", "Locarno", "Mendrisio", "Chiasso"],
-};
-
-/** Ajoute toutes les combinaisons métier × ville pour les régions choisies (sans doublon). */
-export async function addDefaultSearches(input: { businessId: string; slug: string; languages: ("fr" | "de" | "it")[] }) {
+/** Le chercheur (Edge Function) régénère sa liste automatique : métiers du bâtiment × villes des trois régions. */
+export async function addDefaultSearches(input: { businessId: string; slug: string }) {
   await requireAdmin();
   if (!uuid.safeParse(input.businessId).success) return { error: "Business invalide." };
-  const rows = input.languages
-    .filter((l) => l in TRADES)
-    .flatMap((language) => TRADES[language].flatMap((t) => CITIES[language].map((c) => ({ business_id: input.businessId, query: `${t} ${c}`, language }))));
-  // Ordre mélangé : les premières recherches couvrent toutes les villes et tous les métiers.
-  rows.sort(() => Math.random() - 0.5);
-  const supabase = await createClient();
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await supabase.from("prospect_searches").upsert(rows.slice(i, i + 200), { onConflict: "business_id,query", ignoreDuplicates: true });
-    if (error) return { error: "Ajout impossible." };
-  }
+  const res = await callEdgeFunction<EdgeResult & { added?: number }>("prospect", { action: "seed_searches", business_id: input.businessId }, 30_000);
   refresh(input.slug);
-  return { added: rows.length };
+  if (!res?.ok) return { error: edgeError(res, "Ajout impossible.") };
+  return { added: res.added ?? 0 };
 }
 
 export async function toggleSearch(input: { id: string; slug: string; enabled: boolean }) {

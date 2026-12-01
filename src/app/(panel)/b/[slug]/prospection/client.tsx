@@ -286,47 +286,25 @@ export function AddSearchForm({ businessId, slug }: { businessId: string; slug: 
 
 export function DefaultSearches({ businessId, slug }: { businessId: string; slug: string }) {
   const router = useRouter();
-  const [langs, setLangs] = useState<("fr" | "de" | "it")[]>(["fr", "de", "it"]);
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
-  const toggle = (l: "fr" | "de" | "it") => setLangs((prev) => (prev.includes(l) ? prev.filter((x) => x !== l) : [...prev, l]));
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2">
-        {(
-          [
-            ["fr", "Suisse romande"],
-            ["de", "Suisse alémanique"],
-            ["it", "Tessin"],
-          ] as const
-        ).map(([l, label]) => (
-          <button
-            key={l}
-            type="button"
-            onClick={() => toggle(l)}
-            className={cn("rounded-full px-3 py-1.5 text-[13px] font-medium transition", langs.includes(l) ? "bg-ink text-ink-text" : "bg-fill text-muted hover:text-text")}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={pending || !langs.length}
-          onClick={() =>
-            start(async () => {
-              const res = await addDefaultSearches({ businessId, slug, languages: langs });
-              setMsg(res.error ?? `${res.added} recherches métier × ville prêtes (les doublons sont ignorés).`);
-              router.refresh();
-            })
-          }
-        >
-          {pending ? <Loader2 className="animate-spin" /> : <Plus />} Ajouter les métiers du bâtiment × grandes villes
-        </Button>
-        {msg ? <span className="text-[12px] text-muted">{msg}</span> : null}
-      </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            const res = await addDefaultSearches({ businessId, slug });
+            setMsg(res.error ?? `Liste automatique à jour : ${res.added} recherches métier × ville (Romandie, Suisse alémanique, Tessin).`);
+            router.refresh();
+          })
+        }
+      >
+        {pending ? <Loader2 className="animate-spin" /> : <Plus />} Régénérer la liste automatique
+      </Button>
+      {msg ? <span className="text-[12px] text-muted">{msg}</span> : null}
     </div>
   );
 }
@@ -379,6 +357,7 @@ export function SearchRow({ search, slug }: { search: ProspectSearch; slug: stri
 
 export function SettingsForm({ settings, slug }: { settings: ProspectSettings; slug: string }) {
   const [state, action, pending] = useActionState(saveSettings, {});
+  const [followups, setFollowups] = useState(Math.min(2, settings.followup_days.length));
   return (
     <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="businessId" value={settings.business_id} />
@@ -426,16 +405,28 @@ export function SettingsForm({ settings, slug }: { settings: ProspectSettings; s
           <Input id="p-limit" name="dailyLimit" type="number" min={1} max={60} defaultValue={settings.daily_limit} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="p-f1" className="text-[13px] font-medium">
-            Relance 1 après (jours)
+          <label htmlFor="p-fu" className="text-[13px] font-medium">
+            Relances
           </label>
-          <Input id="p-f1" name="followup1" type="number" min={1} max={30} defaultValue={settings.followup_days[0] ?? 4} />
+          <Select id="p-fu" name="followups" value={followups} onChange={(e) => setFollowups(Number(e.target.value))}>
+            <option value={0}>Aucune</option>
+            <option value={1}>1 relance</option>
+            <option value={2}>2 relances</option>
+          </Select>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="p-f2" className="text-[13px] font-medium">
-            Relance 2 après (jours)
-          </label>
-          <Input id="p-f2" name="followup2" type="number" min={2} max={45} defaultValue={settings.followup_days[1] ?? 9} />
+        <div className="flex gap-3">
+          <div className={cn("flex flex-1 flex-col gap-1.5", followups < 1 && "opacity-40")}>
+            <label htmlFor="p-f1" className="text-[13px] font-medium">
+              Relance 1 (jours)
+            </label>
+            <Input id="p-f1" name="followup1" type="number" min={1} max={30} defaultValue={settings.followup_days[0] ?? 4} disabled={followups < 1} />
+          </div>
+          <div className={cn("flex flex-1 flex-col gap-1.5", followups < 2 && "opacity-40")}>
+            <label htmlFor="p-f2" className="text-[13px] font-medium">
+              Relance 2 (jours)
+            </label>
+            <Input id="p-f2" name="followup2" type="number" min={2} max={45} defaultValue={settings.followup_days[1] ?? 9} disabled={followups < 2} />
+          </div>
         </div>
       </div>
       <p className="text-[12px] text-muted">

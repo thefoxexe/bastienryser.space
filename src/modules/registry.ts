@@ -70,6 +70,7 @@ export const MODULES: ModuleDefinition[] = [
     basePath: "prospection",
     tabs: [
       { href: "", label: "Pipeline" },
+      { href: "/boite", label: "Boîte mail" },
       { href: "/a-appeler", label: "À appeler" },
       { href: "/recherches", label: "Recherches" },
       { href: "/reglages", label: "Réglages" },

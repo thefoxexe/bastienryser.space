@@ -71,6 +71,8 @@ export type ProspectSettings = {
   imap_port: number | null;
   mail_status: "none" | "connected" | "error";
   mail_error: string | null;
+  /** Recherches Google Maps faites ce mois (plafonnées pour rester dans la part gratuite). */
+  places_calls_month: number;
 };
 
 export type ProspectSearch = { id: string; query: string; language: "fr" | "de" | "it"; enabled: boolean; exhausted: boolean; found: number; last_run_at: string | null };
@@ -93,18 +95,19 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
 };
 
 const SETTINGS_COLUMNS =
-  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error";
+  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error, places_month, places_calls";
 
 export async function prospectSettings(businessId: string): Promise<ProspectSettings> {
   const supabase = await createClient();
   const { data } = await supabase.from("prospect_settings").select(SETTINGS_COLUMNS).eq("business_id", businessId).maybeSingle();
-  const { places_key_ref, ...rest } = (data ?? {}) as Record<string, unknown>;
+  const { places_key_ref, places_month, places_calls, ...rest } = (data ?? {}) as Record<string, unknown>;
+  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
   return {
     business_id: businessId,
     enabled: false,
     mode: "review",
-    daily_limit: 25,
-    followup_days: [4, 9],
+    daily_limit: 15,
+    followup_days: [4],
     pitch: "",
     signature: "",
     mail_email: null,
@@ -118,6 +121,7 @@ export async function prospectSettings(businessId: string): Promise<ProspectSett
     mail_error: null,
     ...(rest as Partial<ProspectSettings>),
     places_connected: !!places_key_ref,
+    places_calls_month: places_month === month ? Number(places_calls ?? 0) : 0,
   };
 }
 
@@ -197,6 +201,43 @@ export async function pipelineStats(businessId: string) {
     sent30: sent30 ?? 0,
     replies30: replies30 ?? 0,
   };
+}
+
+export type InboxThread = {
+  prospect: Pick<Prospect, "id" | "name" | "city" | "email" | "status">;
+  last: Pick<ProspectMessage, "direction" | "subject" | "body" | "label" | "status"> & { at: string };
+  count: number;
+  replies: number;
+};
+
+/** Conversations comme dans une boîte mail : dernier message en tête, réponses reçues d'abord. */
+export async function inbox(businessId: string, filter: "all" | "replies" = "all"): Promise<InboxThread[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("prospect_messages")
+    .select("prospect_id, direction, subject, body, label, status, sent_at, created_at, prospects(id, name, city, email, status)")
+    .eq("business_id", businessId)
+    .in("status", ["sent", "received", "failed"])
+    .order("sent_at", { ascending: false, nullsFirst: false })
+    .limit(800);
+  const threads = new Map<string, InboxThread>();
+  for (const m of (data ?? []) as unknown as (ProspectMessage & { sent_at: string | null; prospects: InboxThread["prospect"] | null })[]) {
+    if (!m.prospects) continue;
+    const t = threads.get(m.prospect_id);
+    if (t) {
+      t.count++;
+      if (m.direction === "in") t.replies++;
+      continue;
+    }
+    threads.set(m.prospect_id, {
+      prospect: m.prospects,
+      last: { direction: m.direction, subject: m.subject, body: m.body, label: m.label, status: m.status, at: m.sent_at ?? m.created_at },
+      count: 1,
+      replies: m.direction === "in" ? 1 : 0,
+    });
+  }
+  const list = [...threads.values()];
+  return filter === "replies" ? list.filter((t) => t.replies > 0) : list;
 }
 
 export async function listSearches(businessId: string): Promise<ProspectSearch[]> {

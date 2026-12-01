@@ -11,6 +11,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
 import { SUPABASE_URL } from "../_shared/env.ts";
 import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
 import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
+import { defaultSearches } from "../_shared/prospect-searches.ts";
 import { fetchReplies, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, authorize, heartbeat, isAdminRequest, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
@@ -35,9 +36,17 @@ type Settings = {
   mail_status: string;
   imap_last_uid: number | null;
   last_discovery_on: string | null;
+  places_month: string | null;
+  places_calls: number;
 };
 
 type Lang = "fr" | "de" | "it";
+
+/**
+ * Plafond mensuel d'appels Google Maps : Google offre 1 000 recherches « Enterprise » par mois (site et téléphone).
+ * On s'arrête avant, pour que la prospection ne coûte jamais rien.
+ */
+const PLACES_MONTHLY_CAP = 900;
 
 /** Temps maximum d'un passage (la fonction est coupée vers 150 s). */
 const BUDGET_MS = 110_000;
@@ -274,8 +283,10 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: nu
         // Relances programmées à partir du premier envoi.
         const { data: next } = await db.from("prospect_messages").select("id, step").eq("prospect_id", p.id).eq("direction", "out").gt("step", 0).in("status", ["approved", "draft"]);
         for (const f of next ?? []) {
-          const days = s.followup_days[(f.step ?? 1) - 1] ?? 4 + 5 * ((f.step ?? 1) - 1);
-          await db.from("prospect_messages").update({ scheduled_at: new Date(now.getTime() + days * 86400_000).toISOString() }).eq("id", f.id);
+          const days = s.followup_days[(f.step ?? 1) - 1];
+          // Relance en trop (réglage réduit depuis la rédaction) : annulée.
+          if (!days) await db.from("prospect_messages").update({ status: "cancelled" }).eq("id", f.id);
+          else await db.from("prospect_messages").update({ scheduled_at: new Date(now.getTime() + days * 86400_000).toISOString() }).eq("id", f.id);
         }
       }
       sent++;
@@ -297,7 +308,24 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: nu
 // 3. Recherche Google Maps
 // ---------------------------------------------------------------------------
 
+async function seedSearches(db: SupabaseClient, businessId: string) {
+  const rows = defaultSearches().map((r) => ({ business_id: businessId, ...r }));
+  for (let i = 0; i < rows.length; i += 200) {
+    await db.from("prospect_searches").upsert(rows.slice(i, i + 200), { onConflict: "business_id,query", ignoreDuplicates: true });
+  }
+  return rows.length;
+}
+
 async function discover(db: SupabaseClient, s: Settings, key: string, deadline: number) {
+  // Aucune recherche : le chercheur prépare lui-même la liste (métiers du bâtiment × villes des trois régions).
+  const { count: searchCount } = await db.from("prospect_searches").select("id", { count: "exact", head: true }).eq("business_id", s.business_id);
+  if (!searchCount) await seedSearches(db, s.business_id);
+
+  // Compteur du mois : au-delà du plafond, plus aucune recherche jusqu'au mois suivant.
+  const month = zurich().day.slice(0, 7);
+  let calls = s.places_month === month ? s.places_calls : 0;
+  if (calls >= PLACES_MONTHLY_CAP) return 0;
+
   const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "to_review"]);
   const target = s.daily_limit * 2;
   if ((stock ?? 0) >= target) return 0;
@@ -312,7 +340,9 @@ async function discover(db: SupabaseClient, s: Settings, key: string, deadline: 
     .limit(6);
   let added = 0;
   for (const q of searches ?? []) {
-    if (Date.now() > deadline || (stock ?? 0) + added >= target) break;
+    if (Date.now() > deadline || (stock ?? 0) + added >= target || calls >= PLACES_MONTHLY_CAP) break;
+    calls++;
+    await db.from("prospect_settings").update({ places_month: month, places_calls: calls }).eq("business_id", s.business_id);
     const { places, nextPageToken } = await searchPlaces(key, q.query, q.language, q.page_token);
     let fresh = 0;
     for (const pl of places) {
@@ -380,6 +410,7 @@ async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: n
         pitch: s.pitch,
         signature: s.signature,
         senderName: s.mail_from_name || "",
+        followups: Math.min(2, s.followup_days.length),
         company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
         siteText: site.text,
       });
@@ -544,6 +575,11 @@ Deno.serve(async (req) => {
         updated_at: new Date().toISOString(),
       });
       return json({ ok: true });
+    }
+
+    if (admin && action === "seed_searches") {
+      if (!businessId) return json({ ok: false, error: "Business manquant." });
+      return json({ ok: true, added: await seedSearches(db, businessId) });
     }
 
     if (admin && action === "reply") {

@@ -1692,6 +1692,27 @@ select cron.schedule('prospect', '*/10 * * * *', $$ select public.call_edge_func
 update public.businesses set modules = array_append(modules, 'prospection') where slug = 'cantia' and not ('prospection' = any (modules));
 
 -- ===========================================================================
+-- 20261025002900_prospection_free.sql
+-- ===========================================================================
+-- Prospection : compteur mensuel Google Maps (plafond pour rester dans la part gratuite), une seule relance par défaut,
+-- démarrage doux (15 e-mails par jour), et réglages de Cantia pré-remplis.
+
+alter table public.prospect_settings add column if not exists places_month text;
+alter table public.prospect_settings add column if not exists places_calls integer not null default 0;
+alter table public.prospect_settings alter column followup_days set default '{4}';
+alter table public.prospect_settings alter column daily_limit set default 15;
+
+insert into public.prospect_settings (business_id, pitch, signature, followup_days, daily_limit)
+select id,
+  'Cantia (cantia.ch) est un logiciel suisse de gestion pour les artisans et les PME du bâtiment : devis, factures QR, planning, rapports de chantier, heures, salaires, TVA et rentabilité réunis au même endroit. Il fonctionne dans le navigateur, sur ordinateur comme sur téléphone, sans rien installer. Formules dès CHF 39.– par mois, sans engagement, avec 14 jours d''essai gratuit. Les entreprises qui démarrent ont 3 mois offerts (cantia.ch/nouvelle-entreprise). Objectif du message : proposer une démonstration de 10 minutes ou l''essai gratuit, sans pression.',
+  E'Bastien Ryser\nCantia · cantia.ch',
+  '{4}',
+  15
+from public.businesses
+where slug = 'cantia'
+on conflict (business_id) do nothing;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1727,7 +1748,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025002500', 'cloudflare'),
   ('20261025002600', 'keyword_progress'),
   ('20261025002700', 'music_options_avatars'),
-  ('20261025002800', 'prospection')
+  ('20261025002800', 'prospection'),
+  ('20261025002900', 'prospection_free')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

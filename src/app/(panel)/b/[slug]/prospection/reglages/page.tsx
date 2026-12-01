@@ -38,7 +38,7 @@ export default async function ProspectSettingsPage({ params }: PageProps<"/b/[sl
       <Card>
         <CardHeader
           title="Google Maps"
-          description="Clé d'API Google Cloud avec « Places API (New) » activée et la facturation ouverte. Environ 1 000 recherches gratuites par mois avec site et téléphone, puis ~35 $ les 1 000."
+          description={`Clé d'API Google Cloud avec « Places API (New) » activée. Google offre 1 000 recherches par mois : l'agent s'arrête à 900, la prospection reste gratuite. Ce mois : ${settings.places_calls_month} / 900.`}
           action={ok(settings.places_connected, "Connectée")}
         />
         <div className="p-5 pt-4 sm:p-6 sm:pt-4">

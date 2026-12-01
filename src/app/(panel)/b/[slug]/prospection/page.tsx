@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, Crosshair } from "lucide-react";
+import { AlertTriangle, Crosshair, Download } from "lucide-react";
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, Stat } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { getBusiness } from "@/lib/data";
@@ -103,7 +103,13 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
       </Card>
 
       <Card>
-        <div className="scrollbar-none flex gap-1.5 overflow-x-auto p-5 pb-3 sm:p-6 sm:pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-5 sm:px-6 sm:pt-6">
+          <h2 className="text-[17px] font-semibold">Toutes les entreprises</h2>
+          <a href={`/api/prospects/export?business=${business.id}`} className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
+            <Download className="size-3.5" /> Exporter (Excel)
+          </a>
+        </div>
+        <div className="scrollbar-none flex gap-1.5 overflow-x-auto p-5 pb-3 pt-3 sm:p-6 sm:pb-3 sm:pt-3">
           {FILTERS.map((f) => (
             <Link
               key={f.value}

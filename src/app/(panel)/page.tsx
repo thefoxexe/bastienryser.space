@@ -18,6 +18,8 @@ import { KpiStrip } from "@/components/kpi-strip";
 import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
+import { OfficeScene } from "@/components/office/office-scene";
+import { officeState } from "@/lib/office";
 import { cashOverview } from "@/lib/cash";
 import { SitesSearchCard } from "@/components/search-map/cards";
 import { allWorlds } from "@/lib/web-world";
@@ -39,7 +41,13 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
     metricsLast30Days(),
     listActivity({ limit: 15 }),
   ]);
-  const [sites, cash, tasks, worlds] = await Promise.all([siteStatuses(businesses), cashOverview(businesses), listOpenTasks({ limit: 6 }), allWorlds(businesses)]);
+  const [sites, cash, tasks, worlds, office] = await Promise.all([
+    siteStatuses(businesses),
+    cashOverview(businesses),
+    listOpenTasks({ limit: 6 }),
+    allWorlds(businesses),
+    officeState(businesses.find((b) => b.modules.includes("prospection"))?.slug ?? null),
+  ]);
 
   const byId = new Map(businesses.map((b) => [b.id, b]));
   const bizMap = new Map(businesses.map((b) => [b.id, { name: b.name, color: b.color }]));
@@ -64,6 +72,12 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
             </ButtonLink>
           ) : null
         }
+      />
+
+      {/* Le bureau : toi et tes agents, en direct */}
+      <OfficeScene
+        initial={office}
+        money={{ allTime: cash.windows.allTime.income, month: cash.windows.month.income, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value) }}
       />
 
       {/* L'argent d'abord : tous business, en CHF */}
