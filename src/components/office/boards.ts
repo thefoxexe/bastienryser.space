@@ -27,8 +27,7 @@ export function prospectionBoard(s: OfficeStats): BoardData {
 
 export type WallStats = {
   social: { posts: number; reach: number | null; interactions: number | null; followers: number | null };
-  web: { visits: number | null; clicks: number | null; sitesUp: number; sites: number; spark: number[] };
-  money: { year: number; lastMonth: number; best: number | null; avg12: number | null; monthly: number[] };
+  search: { clicks: number | null; impressions: number | null; visits: number | null; spark: number[] };
 };
 
 export function wallBoards(w: WallStats, office: OfficeStats): BoardData[] {
@@ -36,7 +35,7 @@ export function wallBoards(w: WallStats, office: OfficeStats): BoardData[] {
     prospectionBoard(office),
     {
       id: "reseaux",
-      title: "Réseaux sociaux · 30 jours",
+      title: "Posts · 30 jours",
       kpis: [
         { label: "Posts publiés", value: n(w.social.posts) },
         { label: "Portée", value: n(w.social.reach) },
@@ -46,24 +45,13 @@ export function wallBoards(w: WallStats, office: OfficeStats): BoardData[] {
     },
     {
       id: "web",
-      title: "Sites et Google · 30 jours",
+      title: "Recherches Google · 30 jours",
       kpis: [
-        { label: "Visites", value: n(w.web.visits) },
-        { label: "Clics Google", value: n(w.web.clicks) },
-        { label: "Sites en ligne", value: `${w.web.sitesUp}/${w.web.sites}` },
+        { label: "Clics", value: n(w.search.clicks) },
+        { label: "Impressions", value: n(w.search.impressions) },
+        { label: "Visites des sites", value: n(w.search.visits) },
       ],
-      spark: w.web.spark,
-    },
-    {
-      id: "finances",
-      title: "Finances",
-      kpis: [
-        { label: "Cette année", value: chf(w.money.year) },
-        { label: "Mois dernier", value: chf(w.money.lastMonth) },
-        { label: "Meilleur mois", value: chf(w.money.best) },
-        { label: "Moyenne / mois", value: chf(w.money.avg12) },
-      ],
-      spark: w.money.monthly,
+      spark: w.search.spark,
     },
   ];
 }

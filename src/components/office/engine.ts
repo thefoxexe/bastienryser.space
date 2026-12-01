@@ -8,7 +8,7 @@ export type EngineAgent = { id: string; name: string; color: string; status: "wo
 export type ScreenData = { allTime: string; month: string; mrr: string | null; kpis: { label: string; value: string }[]; spark: number[] };
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
 export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
-export type Brand = { name: string; color: string; logoUrl: string | null };
+export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board"; id: string } | null;
 
 type Mode = "sit" | "walk" | "stand" | "talk";
@@ -354,7 +354,7 @@ function bigScreenTexture(data: ScreenData, dark: boolean) {
   const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
   x.fillStyle = "#8b9196";
   x.font = `600 30px ${font}`;
-  x.fillText("PERFORMANCES", 64, 84);
+  x.fillText("ARGENT ENCAISSÉ", 64, 84);
   x.fillStyle = "#9aa0a6";
   x.font = `500 32px ${font}`;
   x.fillText("Encaissé depuis toujours", 64, 160);
@@ -502,7 +502,7 @@ function boardTexture(data: BoardData, accent: string) {
 }
 
 /** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
-function brandTexture(brand: Brand, logo: HTMLImageElement | null) {
+function brandTexture(brand: Brand, logo: HTMLImageElement | null, wordmark: HTMLImageElement | null = null) {
   const c = document.createElement("canvas");
   c.width = 1024;
   c.height = 512;
@@ -511,6 +511,15 @@ function brandTexture(brand: Brand, logo: HTMLImageElement | null) {
   const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
   x.shadowColor = brand.color;
   x.shadowBlur = 40;
+  if (wordmark) {
+    // Le vrai logo de l'entreprise, centré, avec un halo de sa couleur.
+    const w = 940;
+    const h = w / (wordmark.width / wordmark.height || 5);
+    x.drawImage(wordmark, (1024 - w) / 2, 256 - h / 2, w, h);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
   const text = brand.name.toUpperCase().split("").join(" ");
   const logoH = logo ? 200 : 0;
   const logoW = logo ? logoH * (logo.width / logo.height || 1) : 0;
@@ -653,7 +662,6 @@ export function createOffice(
     prospection: { pos: [0.1, 2.05, -6.96], rotY: 0, w: 3.1 },
     reseaux: { pos: [3.7, 2.05, -6.96], rotY: 0, w: 3.1 },
     web: { pos: [7.3, 2.15, -6.96], rotY: 0, w: 3.1 },
-    finances: { pos: [-9.96, 2.05, 1.0], rotY: Math.PI / 2, w: 3.1 },
   };
   for (const [id, spot] of Object.entries(BOARD_SPOTS)) {
     const h = (spot.w * 9) / 16;
@@ -702,13 +710,22 @@ export function createOffice(
   world.add(slats);
   let brandTex = brandTexture(init.brand, null);
   const brandMat = new THREE.MeshBasicMaterial({ map: brandTex, transparent: true, toneMapped: false });
-  const brandSign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.1), brandMat);
-  brandSign.position.set(-7.05, 2.2, -6.86);
+  const brandSign = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 2.4), brandMat);
+  brandSign.position.set(-7.05, 2.15, -6.86);
   world.add(brandSign);
   const brandGlow = new THREE.PointLight(new THREE.Color(init.brand.color || "#ffffff"), 1.4, 5, 2);
   brandGlow.position.set(-7.05, 2.2, -6.3);
   scene.add(brandGlow);
-  if (init.brand.logoUrl) {
+  if (init.brand.wordmarkUrl) {
+    const img = new Image();
+    img.onload = () => {
+      brandTex.dispose();
+      brandTex = brandTexture(init.brand, null, img);
+      brandMat.map = brandTex;
+      brandMat.needsUpdate = true;
+    };
+    img.src = init.brand.wordmarkUrl;
+  } else if (init.brand.logoUrl) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
@@ -720,19 +737,19 @@ export function createOffice(
     img.src = init.brand.logoUrl;
   }
 
-  // Écran des performances sur le mur de gauche du bureau du CEO
+  // L'argent encaissé : grand écran sur le mur de gauche de l'open space
   let screenTex = bigScreenTexture(init.screen, dark);
   const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false });
-  const bigScreen = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.25), screenMat);
-  bigScreen.position.set(-9.95, 1.95, -4.45);
+  const bigScreen = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.025), screenMat);
+  bigScreen.position.set(-9.95, 2.0, 1.0);
   bigScreen.rotation.y = Math.PI / 2;
   bigScreen.userData.board = "perf";
-  const bezel = box(0.08, 2.41, 4.16, 0x111214, 0.04, 0.3);
-  bezel.position.set(-10.0, 1.95, -4.45);
+  const bezel = box(0.08, 2.19, 3.76, 0x111214, 0.04, 0.3);
+  bezel.position.set(-10.0, 2.0, 1.0);
   world.add(bezel, bigScreen);
   boards.set("perf", { mesh: bigScreen, mat: screenMat, tex: screenTex, normal: new THREE.Vector3(1, 0, 0) });
   const screenGlow = new THREE.PointLight(0x7fe6a5, 0.5, 5, 2);
-  screenGlow.position.set(-9.2, 1.9, -4.45);
+  screenGlow.position.set(-9.2, 1.9, 1.0);
   scene.add(screenGlow);
 
   // Mobilier

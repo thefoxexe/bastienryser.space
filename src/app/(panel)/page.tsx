@@ -10,7 +10,6 @@ import { Button, ButtonLink, Card, CardHeader, EmptyState, PageHeader } from "@/
 import { cn } from "@/components/ui/cn";
 import { listAlerts } from "@/lib/alerts";
 import { listActivity, listBusinesses, listPosts, metricsLast30Days, type PostSummary } from "@/lib/data";
-import { siteStatuses } from "@/lib/metrics";
 import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
@@ -37,14 +36,18 @@ export default async function DashboardPage() {
     metricsLast30Days(),
     listActivity({ limit: 15 }),
   ]);
-  const [sites, cash, tasks, office] = await Promise.all([
-    siteStatuses(businesses),
+  const [cash, tasks, office] = await Promise.all([
     cashOverview(businesses),
     listOpenTasks({ limit: 6 }),
     officeState(businesses.find((b) => b.modules.includes("prospection"))?.slug ?? null),
   ]);
-  const [visits, clicks] = await Promise.all([visitorSeries(businesses, 30), metricSeries({ metric: "search_clicks", trimTrailing: true, days: 30 })]);
+  const [visits, clicks, impressions] = await Promise.all([
+    visitorSeries(businesses, 30),
+    metricSeries({ metric: "search_clicks", trimTrailing: true, days: 30 }),
+    metricSeries({ metric: "search_impressions", trimTrailing: true, days: 30 }),
+  ]);
   const total = (vals: (number | null)[]) => (vals.some((v) => v !== null) ? vals.reduce<number>((a, v) => a + (v ?? 0), 0) : null);
+  const sumOf = (s: { value: number }[] | null) => (s ? s.reduce((a, p) => a + p.value, 0) : null);
   const boards = wallBoards(
     {
       social: {
@@ -53,20 +56,7 @@ export default async function DashboardPage() {
         interactions: total(metrics.map((m) => m.interactions)),
         followers: total(metrics.map((m) => m.followers)),
       },
-      web: {
-        visits: visits ? visits.reduce((a, p) => a + p.value, 0) : null,
-        clicks: clicks ? clicks.reduce((a, p) => a + p.value, 0) : null,
-        sitesUp: sites.filter((x) => x.last?.ok).length,
-        sites: sites.length,
-        spark: (visits ?? []).map((p) => p.value),
-      },
-      money: {
-        year: cash.windows.year.income,
-        lastMonth: cash.windows.lastMonth.income,
-        best: cash.bestMonth?.value ?? null,
-        avg12: cash.avgMonth12,
-        monthly: cash.monthly.slice(-12).map((m) => m.income),
-      },
+      search: { clicks: sumOf(clicks), impressions: sumOf(impressions), visits: sumOf(visits), spark: (clicks ?? []).map((p) => p.value) },
     },
     office.stats,
   );
@@ -101,7 +91,13 @@ export default async function DashboardPage() {
       <Office3D
         initial={office}
         boards={boards}
-        brand={{ name: brandBiz?.name ?? "Bastien's Space", color: brandBiz?.color ?? "#5b8def", logoUrl: brandBiz?.logo_url ?? null }}
+        brand={{
+          name: brandBiz?.name ?? "Bastien's Space",
+          color: brandBiz?.color ?? "#5b8def",
+          logoUrl: brandBiz?.logo_url ?? null,
+          // Logo officiel complet, version claire pour le mur sombre (fichier du panel, même origine).
+          wordmarkUrl: brandBiz?.slug === "cantia" ? "/brands/cantia-light.png" : null,
+        }}
         money={{ allTime: cash.windows.allTime.income, month: cash.windows.month.income, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value) }}
       />
 

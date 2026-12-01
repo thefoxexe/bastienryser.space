@@ -56,11 +56,10 @@ function screenData(money: OfficeMoney, state: OfficeState): ScreenData {
  * des agents. Chaque agent est une automatisation réelle ; son état est relu toutes les 30 secondes.
  */
 const BOARD_NAMES: Record<string, string> = {
-  perf: "Performances",
+  perf: "Argent encaissé",
   prospection: "Prospection",
-  reseaux: "Réseaux sociaux",
-  web: "Sites et Google",
-  finances: "Finances",
+  reseaux: "Posts",
+  web: "Recherches Google",
 };
 
 export function Office3D({ initial, money, boards, brand }: { initial: OfficeState; money: OfficeMoney; boards: BoardData[]; brand: Brand }) {
