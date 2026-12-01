@@ -297,7 +297,7 @@ export function DefaultSearches({ businessId, slug }: { businessId: string; slug
         onClick={() =>
           start(async () => {
             const res = await addDefaultSearches({ businessId, slug });
-            setMsg(res.error ?? `Liste automatique à jour : ${res.added} recherches métier × ville (Romandie, Suisse alémanique, Tessin).`);
+            setMsg(res.error ?? `Liste automatique à jour : ${res.added} recherches métier × ville en Suisse romande.`);
             router.refresh();
           })
         }

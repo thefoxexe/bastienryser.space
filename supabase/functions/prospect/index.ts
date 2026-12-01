@@ -719,6 +719,43 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // E-mail de test : envoyé depuis la boîte de prospection, rangé comme un prospect « Test d'envoi »,
+    // pour vérifier la réception, la signature et le retour de la réponse dans la boîte mail du panel.
+    if (action === "send_test") {
+      const to = String(body.to ?? "").trim().toLowerCase();
+      if (!businessId || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(to)) return json({ ok: false, error: "Adresse invalide." });
+      const { data: s } = await db.from("prospect_settings").select("*").eq("business_id", businessId).single<Settings>();
+      const box = s ? await mailBox(db, s) : null;
+      if (!s || !box) return json({ ok: false, error: "Boîte mail non connectée." });
+      const { data: p, error } = await db
+        .from("prospects")
+        .upsert(
+          { business_id: businessId, place_id: `test:${to}`, name: "Test d'envoi", email: to, language: "fr", status: "contacted", summary: "E-mail de test envoyé depuis le panel." },
+          { onConflict: "business_id,place_id" },
+        )
+        .select("id, stop_token")
+        .single();
+      if (error || !p) return json({ ok: false, error: "Préparation impossible." });
+      const subject = "Test d'envoi depuis Bastien's Space";
+      const bodyText = "Bonjour,\n\nCeci est un e-mail de test envoyé par Sofia, la commerciale de ton panel, depuis la boîte de prospection.\n\nRéponds simplement à ce message : ta réponse doit apparaître dans Prospection → Boîte mail, classée par Noah, avec une notification sur ton téléphone.";
+      const text = [bodyText, textSignature(s)].filter(Boolean).join("\n\n");
+      const html = s.signature_html?.trim() ? htmlEmail(bodyText, s.signature_html, null) : null;
+      const messageId = await sendMail(box, { to, subject, text, html, unsubscribeUrl: stopUrl(p.stop_token) });
+      await db.from("prospect_messages").insert({
+        prospect_id: p.id,
+        business_id: businessId,
+        step: 0,
+        direction: "out",
+        subject,
+        body: bodyText,
+        status: "sent",
+        sent_at: new Date().toISOString(),
+        message_id: messageId || null,
+      });
+      await log(db, "commercial", businessId, `E-mail de test envoyé à ${to}.`);
+      return json({ ok: true, messageId });
+    }
+
     if (admin && action === "seed_searches") {
       if (!businessId) return json({ ok: false, error: "Business manquant." });
       return json({ ok: true, added: await seedSearches(db, businessId) });
