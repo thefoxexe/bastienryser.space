@@ -326,6 +326,10 @@ async function discover(db: SupabaseClient, s: Settings, key: string, deadline: 
   let calls = s.places_month === month ? s.places_calls : 0;
   if (calls >= PLACES_MONTHLY_CAP) return 0;
 
+  // Rythme : au plus un passage de recherche par heure, et seulement quand la réserve baisse.
+  const { data: lastRun } = await db.from("prospect_searches").select("last_run_at").eq("business_id", s.business_id).not("last_run_at", "is", null).order("last_run_at", { ascending: false }).limit(1).maybeSingle();
+  if (lastRun?.last_run_at && Date.now() - new Date(lastRun.last_run_at).getTime() < 60 * 60_000) return 0;
+
   const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "to_review"]);
   const target = s.daily_limit * 2;
   if ((stock ?? 0) >= target) return 0;
@@ -337,7 +341,7 @@ async function discover(db: SupabaseClient, s: Settings, key: string, deadline: 
     .eq("enabled", true)
     .eq("exhausted", false)
     .order("last_run_at", { ascending: true, nullsFirst: true })
-    .limit(6);
+    .limit(2);
   let added = 0;
   for (const q of searches ?? []) {
     if (Date.now() > deadline || (stock ?? 0) + added >= target || calls >= PLACES_MONTHLY_CAP) break;
