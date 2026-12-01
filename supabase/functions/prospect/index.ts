@@ -1,0 +1,589 @@
+// Prospection automatique. Toutes les 10 minutes (pg_cron), pour chaque business où elle est active :
+//   1. Réponses : lit la boîte mail (IMAP), classe chaque réponse (Claude), arrête les relances, prévient sur l'app.
+//   2. Envoi : envoie les e-mails validés et dus, en heures de bureau, sans dépasser le plafond du jour.
+//   3. Recherche : trouve de nouvelles entreprises sur Google Maps quand la réserve baisse.
+//   4. Analyse : lit le site de chaque entreprise, trouve l'e-mail, rédige la séquence (premier e-mail + 2 relances).
+// Depuis le panel (admin) : places_connect, mail_connect, run, reply.
+// Public : ?stop=<jeton> (lien « ne plus me contacter », aussi en un clic depuis Gmail/Outlook).
+// La clé Google Maps et le mot de passe de la boîte restent dans Vault et ne quittent jamais cette fonction.
+
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
+import { SUPABASE_URL } from "../_shared/env.ts";
+import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
+import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
+import { fetchReplies, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
+import { sendAll } from "../_shared/push.ts";
+import { adminClient, authorize, heartbeat, isAdminRequest, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
+
+type Settings = {
+  business_id: string;
+  enabled: boolean;
+  mode: "review" | "auto";
+  daily_limit: number;
+  followup_days: number[];
+  pitch: string;
+  signature: string;
+  places_key_ref: string | null;
+  mail_email: string | null;
+  mail_from_name: string | null;
+  mail_username: string | null;
+  smtp_host: string | null;
+  smtp_port: number | null;
+  imap_host: string | null;
+  imap_port: number | null;
+  mail_secret_ref: string | null;
+  mail_status: string;
+  imap_last_uid: number | null;
+  last_discovery_on: string | null;
+};
+
+type Lang = "fr" | "de" | "it";
+
+/** Temps maximum d'un passage (la fonction est coupée vers 150 s). */
+const BUDGET_MS = 110_000;
+
+const STOP_LINE: Record<Lang, string> = {
+  fr: "Si vous ne souhaitez plus recevoir de message de ma part :",
+  de: "Falls Sie keine weiteren Nachrichten von mir wünschen:",
+  it: "Se non desidera ricevere altri messaggi da parte mia:",
+};
+
+const stopUrl = (token: string) => `${SUPABASE_URL}/functions/v1/prospect?stop=${token}`;
+
+// ---------------------------------------------------------------------------
+// Heure de Zurich
+// ---------------------------------------------------------------------------
+
+function zurich(d = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) % 24, minute: Number(parts.minute), weekday: parts.weekday as string };
+}
+
+/** Envois du lundi au vendredi, de 8 h à 17 h 30 (heure de Zurich). */
+function officeHours(d = new Date()) {
+  const z = zurich(d);
+  if (z.weekday === "Sat" || z.weekday === "Sun") return false;
+  const minutes = z.hour * 60 + z.minute;
+  return minutes >= 8 * 60 && minutes <= 17 * 60 + 30;
+}
+
+/** Début de la journée de Zurich, en UTC (pour compter les envois du jour). */
+function zurichMidnightIso() {
+  const now = new Date();
+  const z = zurich(now);
+  const elapsed = (z.hour * 60 + z.minute) * 60_000 + now.getUTCSeconds() * 1000;
+  return new Date(now.getTime() - elapsed).toISOString();
+}
+
+// ---------------------------------------------------------------------------
+// Boîte mail
+// ---------------------------------------------------------------------------
+
+async function mailBox(db: SupabaseClient, s: Settings): Promise<MailBox | null> {
+  if (s.mail_status !== "connected" || !s.mail_secret_ref || !s.mail_email || !s.smtp_host || !s.imap_host) return null;
+  const password = await readToken(db, s.mail_secret_ref);
+  if (!password) return null;
+  return {
+    email: s.mail_email,
+    fromName: s.mail_from_name || s.mail_email,
+    username: s.mail_username || s.mail_email,
+    password,
+    smtpHost: s.smtp_host,
+    smtpPort: s.smtp_port ?? 465,
+    imapHost: s.imap_host,
+    imapPort: s.imap_port ?? 993,
+  };
+}
+
+async function suppressed(db: SupabaseClient, businessId: string, email: string | null, domain: string | null) {
+  const values = [email, domain].filter((v): v is string => !!v).map((v) => v.toLowerCase());
+  if (!values.length) return false;
+  const { count } = await db.from("prospect_suppressions").select("value", { count: "exact", head: true }).eq("business_id", businessId).in("value", values);
+  return (count ?? 0) > 0;
+}
+
+async function stopProspect(db: SupabaseClient, prospect: { id: string; business_id: string; email: string | null; domain: string | null }, reason: string) {
+  await db.from("prospects").update({ status: "unsubscribed", updated_at: new Date().toISOString() }).eq("id", prospect.id);
+  await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", prospect.id).in("status", ["draft", "approved"]);
+  const rows = [prospect.email, prospect.domain].filter((v): v is string => !!v).map((value) => ({ business_id: prospect.business_id, value: value.toLowerCase(), reason }));
+  if (rows.length) await db.from("prospect_suppressions").upsert(rows, { onConflict: "business_id,value", ignoreDuplicates: true });
+}
+
+// ---------------------------------------------------------------------------
+// 1. Réponses
+// ---------------------------------------------------------------------------
+
+async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
+  const { messages, lastUid } = await fetchReplies(box, s.imap_last_uid);
+  let handled = 0;
+  for (const m of messages) {
+    if (m.from === box.email.toLowerCase()) continue;
+
+    // Retour « adresse inexistante » : l'adresse du prospect figure dans le texte du rejet.
+    if (m.bounce) {
+      const emails = [...new Set((m.text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}/gi) ?? []).map((e) => e.toLowerCase()))];
+      if (!emails.length) continue;
+      const { data: hit } = await db.from("prospects").select("id, business_id, email, domain").eq("business_id", s.business_id).in("email", emails).limit(1).maybeSingle();
+      if (hit) {
+        await db.from("prospects").update({ status: "bounced", error: "Adresse e-mail refusée par le serveur du destinataire.", updated_at: new Date().toISOString() }).eq("id", hit.id);
+        await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", hit.id).in("status", ["draft", "approved"]);
+        handled++;
+      }
+      continue;
+    }
+
+    // Rattachement : en-têtes de réponse d'abord, sinon l'adresse de l'expéditeur.
+    const ids = [m.inReplyTo, ...m.references].filter((v): v is string => !!v);
+    let prospectId: string | null = null;
+    let sent: { subject: string; body: string } | null = null;
+    if (ids.length) {
+      const { data } = await db.from("prospect_messages").select("prospect_id, subject, body").eq("business_id", s.business_id).in("message_id", ids).limit(1).maybeSingle();
+      if (data) {
+        prospectId = data.prospect_id;
+        sent = data;
+      }
+    }
+    if (!prospectId && m.from) {
+      const { data } = await db.from("prospects").select("id").eq("business_id", s.business_id).eq("email", m.from).limit(1).maybeSingle();
+      prospectId = data?.id ?? null;
+    }
+    if (!prospectId) continue;
+    const { data: prospect } = await db.from("prospects").select("id, business_id, name, email, domain, status").eq("id", prospectId).single();
+    if (!prospect) continue;
+    if (!sent) {
+      const { data } = await db.from("prospect_messages").select("subject, body").eq("prospect_id", prospectId).eq("status", "sent").order("sent_at", { ascending: false }).limit(1).maybeSingle();
+      sent = data ?? { subject: "", body: "" };
+    }
+
+    let verdict: Awaited<ReturnType<typeof classifyReply>>;
+    try {
+      verdict = await classifyReply({ sent: sent.body, reply: m.text, pitch: s.pitch });
+    } catch {
+      verdict = { label: "other", resume: "Réponse reçue (classement impossible).", suggestion: "" };
+    }
+    await db.from("prospect_messages").insert({
+      prospect_id: prospect.id,
+      business_id: s.business_id,
+      direction: "in",
+      subject: m.subject.slice(0, 300),
+      body: m.text,
+      status: "received",
+      sent_at: new Date().toISOString(),
+      message_id: m.messageId,
+      label: verdict.label,
+      error: verdict.suggestion ? `Suggestion : ${verdict.suggestion}` : null,
+    });
+    handled++;
+
+    if (verdict.label === "auto_reply") continue;
+    if (verdict.label === "stop") {
+      await stopProspect(db, prospect, "Demande de la personne (réponse)");
+      continue;
+    }
+    // Une vraie réponse arrête les relances automatiques.
+    await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", prospect.id).in("status", ["draft", "approved"]);
+    const status = verdict.label === "interested" ? "interested" : verdict.label === "not_interested" ? "not_interested" : "replied";
+    await db.from("prospects").update({ status, updated_at: new Date().toISOString() }).eq("id", prospect.id);
+    if (verdict.label !== "not_interested") {
+      await sendAll(db, {
+        title: verdict.label === "interested" ? `Prospect intéressé : ${prospect.name}` : `Réponse de ${prospect.name}`,
+        body: verdict.resume,
+        url: `/b/${await slugOf(db, s.business_id)}/prospection/${prospect.id}`,
+        tag: `prospect-${prospect.id}`,
+      }).catch(() => {});
+      await logActivity(db, { business_id: s.business_id, kind: "prospect.reply", message: `${prospect.name} : ${verdict.resume}` });
+    }
+  }
+  if (lastUid !== s.imap_last_uid) await db.from("prospect_settings").update({ imap_last_uid: lastUid }).eq("business_id", s.business_id);
+  return handled;
+}
+
+const slugs = new Map<string, string>();
+async function slugOf(db: SupabaseClient, businessId: string) {
+  if (!slugs.has(businessId)) {
+    const { data } = await db.from("businesses").select("slug").eq("id", businessId).single();
+    slugs.set(businessId, data?.slug ?? "");
+  }
+  return slugs.get(businessId)!;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Envoi
+// ---------------------------------------------------------------------------
+
+type ProspectRow = { id: string; business_id: string; name: string; email: string | null; domain: string | null; language: Lang; status: string; stop_token: string };
+
+async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, maxNow: number) {
+  if (!officeHours()) return 0;
+  const { count: today } = await db
+    .from("prospect_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("business_id", s.business_id)
+    .eq("direction", "out")
+    .eq("status", "sent")
+    .gte("sent_at", zurichMidnightIso());
+  let room = Math.min(maxNow, s.daily_limit - (today ?? 0));
+  if (room <= 0) return 0;
+
+  const { data: due } = await db
+    .from("prospect_messages")
+    .select("id, prospect_id, step, subject, body")
+    .eq("business_id", s.business_id)
+    .eq("direction", "out")
+    .eq("status", "approved")
+    .lte("scheduled_at", new Date().toISOString())
+    .order("step", { ascending: false }) // les relances d'abord : elles sont attendues
+    .order("scheduled_at")
+    .limit(room * 3);
+
+  let sent = 0;
+  for (const msg of due ?? []) {
+    if (room <= 0) break;
+    const { data: p } = await db.from("prospects").select("id, business_id, name, email, domain, language, status, stop_token").eq("id", msg.prospect_id).single<ProspectRow>();
+    if (!p?.email || !["approved", "contacted"].includes(p.status)) {
+      await db.from("prospect_messages").update({ status: "cancelled" }).eq("id", msg.id);
+      continue;
+    }
+    if (await suppressed(db, s.business_id, p.email, p.domain)) {
+      await stopProspect(db, p, "Liste d'exclusion");
+      continue;
+    }
+    // Les relances partent dans le même fil que le premier e-mail.
+    let subject = msg.subject;
+    let inReplyTo: string | null = null;
+    if (msg.step && msg.step > 0) {
+      const { data: first } = await db.from("prospect_messages").select("subject, message_id").eq("prospect_id", p.id).eq("step", 0).eq("status", "sent").maybeSingle();
+      if (!first?.message_id) {
+        await db.from("prospect_messages").update({ status: "cancelled", error: "Premier e-mail jamais parti." }).eq("id", msg.id);
+        continue;
+      }
+      inReplyTo = first.message_id;
+      subject = /^re:/i.test(first.subject) ? first.subject : `Re: ${first.subject}`;
+    }
+    const text = [msg.body.trim(), s.signature.trim(), `--\n${STOP_LINE[p.language] ?? STOP_LINE.fr} ${stopUrl(p.stop_token)}`].filter(Boolean).join("\n\n");
+    try {
+      const messageId = await sendMail(box, { to: p.email, subject, text, inReplyTo, unsubscribeUrl: stopUrl(p.stop_token) });
+      const now = new Date();
+      await db.from("prospect_messages").update({ status: "sent", sent_at: now.toISOString(), message_id: messageId || null, subject, error: null }).eq("id", msg.id);
+      await db.from("prospects").update({ status: "contacted", last_contact_at: now.toISOString(), updated_at: now.toISOString() }).eq("id", p.id);
+      if (!msg.step) {
+        // Relances programmées à partir du premier envoi.
+        const { data: next } = await db.from("prospect_messages").select("id, step").eq("prospect_id", p.id).eq("direction", "out").gt("step", 0).in("status", ["approved", "draft"]);
+        for (const f of next ?? []) {
+          const days = s.followup_days[(f.step ?? 1) - 1] ?? 4 + 5 * ((f.step ?? 1) - 1);
+          await db.from("prospect_messages").update({ scheduled_at: new Date(now.getTime() + days * 86400_000).toISOString() }).eq("id", f.id);
+        }
+      }
+      sent++;
+      room--;
+    } catch (e) {
+      const error = e instanceof Error ? e.message.slice(0, 300) : "Envoi impossible";
+      await db.from("prospect_messages").update({ status: "failed", error }).eq("id", msg.id);
+      // Refus d'authentification : la boîte est à reconnecter, on arrête là.
+      if (/auth|login|credentials|535|534/i.test(error)) {
+        await db.from("prospect_settings").update({ mail_status: "error", mail_error: error }).eq("business_id", s.business_id);
+        break;
+      }
+    }
+  }
+  return sent;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Recherche Google Maps
+// ---------------------------------------------------------------------------
+
+async function discover(db: SupabaseClient, s: Settings, key: string, deadline: number) {
+  const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "to_review"]);
+  const target = s.daily_limit * 2;
+  if ((stock ?? 0) >= target) return 0;
+
+  const { data: searches } = await db
+    .from("prospect_searches")
+    .select("id, query, language, page_token, found")
+    .eq("business_id", s.business_id)
+    .eq("enabled", true)
+    .eq("exhausted", false)
+    .order("last_run_at", { ascending: true, nullsFirst: true })
+    .limit(6);
+  let added = 0;
+  for (const q of searches ?? []) {
+    if (Date.now() > deadline || (stock ?? 0) + added >= target) break;
+    const { places, nextPageToken } = await searchPlaces(key, q.query, q.language, q.page_token);
+    let fresh = 0;
+    for (const pl of places) {
+      const domain = domainOf(pl.website);
+      if (domain && (await suppressed(db, s.business_id, null, domain))) continue;
+      const { error, data } = await db
+        .from("prospects")
+        .insert({
+          business_id: s.business_id,
+          search_id: q.id,
+          place_id: pl.placeId,
+          name: pl.name,
+          category: pl.category,
+          address: pl.address,
+          city: pl.city,
+          website: pl.website,
+          domain,
+          phone: pl.phone,
+          rating: pl.rating,
+          reviews: pl.reviews,
+          language: q.language,
+          // Sans site, pas d'e-mail à trouver : l'entreprise reste dans la liste « à appeler ».
+          status: pl.website ? "new" : "no_email",
+        })
+        .select("id")
+        .maybeSingle();
+      if (!error && data) fresh++;
+    }
+    added += fresh;
+    await db
+      .from("prospect_searches")
+      .update({ page_token: nextPageToken, exhausted: !nextPageToken, found: (q.found ?? 0) + fresh, last_run_at: new Date().toISOString() })
+      .eq("id", q.id);
+  }
+  return added;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Analyse et rédaction
+// ---------------------------------------------------------------------------
+
+async function analyse(db: SupabaseClient, s: Settings, deadline: number, max: number) {
+  const { data: list } = await db
+    .from("prospects")
+    .select("id, business_id, name, category, city, website, domain, rating, reviews, language")
+    .eq("business_id", s.business_id)
+    .eq("status", "new")
+    .order("created_at")
+    .limit(max);
+  let drafted = 0;
+  for (const p of list ?? []) {
+    if (Date.now() > deadline) break;
+    try {
+      const site = await readSite(p.website ?? "");
+      if (!site.email) {
+        await db.from("prospects").update({ status: "no_email", updated_at: new Date().toISOString() }).eq("id", p.id);
+        continue;
+      }
+      if (await suppressed(db, s.business_id, site.email, p.domain)) {
+        await db.from("prospects").update({ email: site.email, status: "unsubscribed", updated_at: new Date().toISOString() }).eq("id", p.id);
+        continue;
+      }
+      const draft = await draftSequence({
+        language: p.language as Lang,
+        pitch: s.pitch,
+        signature: s.signature,
+        senderName: s.mail_from_name || "",
+        company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
+        siteText: site.text,
+      });
+      const relevant = draft.pertinent && draft.score >= 40;
+      await db
+        .from("prospects")
+        .update({
+          email: site.email,
+          score: draft.score,
+          summary: draft.resume.slice(0, 500),
+          angle: draft.angle.slice(0, 500),
+          status: relevant ? (s.mode === "auto" ? "approved" : "to_review") : "not_relevant",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", p.id);
+      if (!relevant) continue;
+      await db.from("prospect_messages").insert(
+        draft.emails.map((e, step) => ({
+          prospect_id: p.id,
+          business_id: s.business_id,
+          step,
+          direction: "out",
+          subject: e.subject,
+          body: e.body,
+          status: s.mode === "auto" ? "approved" : "draft",
+          // Le premier e-mail part dès que possible ; les relances sont datées après son envoi.
+          scheduled_at: step === 0 && s.mode === "auto" ? new Date().toISOString() : null,
+        })),
+      );
+      drafted++;
+    } catch (e) {
+      const error = e instanceof Error ? e.message.slice(0, 300) : "Analyse impossible";
+      await db.from("prospects").update({ status: "error", error, updated_at: new Date().toISOString() }).eq("id", p.id);
+    }
+  }
+  return drafted;
+}
+
+// ---------------------------------------------------------------------------
+// Passage complet
+// ---------------------------------------------------------------------------
+
+async function tick(db: SupabaseClient, s: Settings, only?: string) {
+  const deadline = Date.now() + BUDGET_MS;
+  const report: Record<string, number | string> = {};
+  const box = await mailBox(db, s);
+
+  if (box && (!only || only === "inbox")) {
+    try {
+      report.replies = await processInbox(db, s, box);
+    } catch (e) {
+      report.inbox_error = e instanceof Error ? e.message : "Lecture impossible";
+    }
+  }
+  if (box && (!only || only === "send")) report.sent = await sendDue(db, s, box, 3);
+
+  if (!only || only === "discover") {
+    const key = s.places_key_ref ? await readToken(db, s.places_key_ref) : null;
+    if (key) {
+      try {
+        report.found = await discover(db, s, key, deadline - 50_000);
+      } catch (e) {
+        report.discover_error = e instanceof Error ? e.message : "Recherche impossible";
+        if (e instanceof PlacesError) await logActivity(db, { business_id: s.business_id, kind: "prospect.error", message: String(report.discover_error) });
+      }
+    }
+  }
+  if (!only || only === "analyse") report.drafted = await analyse(db, s, deadline, only === "analyse" ? 8 : 4);
+  return report;
+}
+
+// ---------------------------------------------------------------------------
+// Désinscription publique
+// ---------------------------------------------------------------------------
+
+const STOP_PAGE = (ok: boolean) =>
+  new Response(
+    `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${ok ? "C'est noté" : "Lien invalide"}</title>
+<style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f5f5f7;color:#1d1d1f}main{max-width:420px;padding:32px;text-align:center}</style></head>
+<body><main>${
+      ok
+        ? "<h1>C'est noté.</h1><p>Vous ne recevrez plus de message de notre part.<br>Sie erhalten keine weiteren Nachrichten.<br>Non riceverà altri messaggi.</p>"
+        : "<h1>Lien invalide</h1><p>Ce lien n'est plus valable.</p>"
+    }</main></body></html>`,
+    { status: ok ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8" } },
+  );
+
+async function handleStop(db: SupabaseClient, token: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(token)) return STOP_PAGE(false);
+  const { data: p } = await db.from("prospects").select("id, business_id, email, domain, name").eq("stop_token", token).maybeSingle();
+  if (!p) return STOP_PAGE(false);
+  await stopProspect(db, p, "Lien de désinscription");
+  await logActivity(db, { business_id: p.business_id, kind: "prospect.unsubscribed", message: `${p.name} ne veut plus être contacté.` });
+  return STOP_PAGE(true);
+}
+
+// ---------------------------------------------------------------------------
+// Point d'entrée
+// ---------------------------------------------------------------------------
+
+Deno.serve(async (req) => {
+  const db = adminClient();
+  const stop = new URL(req.url).searchParams.get("stop");
+  if (stop) return handleStop(db, stop);
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!(await authorize(req))) return json({ error: "unauthorized" }, 401);
+  const admin = await isAdminRequest(req);
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const action = String(body.action ?? "run");
+  const businessId = typeof body.business_id === "string" ? body.business_id : null;
+
+  try {
+    if (admin && action === "places_connect") {
+      const key = String(body.key ?? "").trim();
+      if (!businessId || key.length < 20) return json({ ok: false, error: "Clé Google Maps invalide." });
+      try {
+        await placesTest(key);
+      } catch (e) {
+        return json({ ok: false, error: e instanceof Error ? e.message : "Clé refusée par Google." });
+      }
+      const { data: cur } = await db.from("prospect_settings").select("places_key_ref").eq("business_id", businessId).maybeSingle();
+      const ref = await storeToken(db, key, `prospect:places:${businessId}`, cur?.places_key_ref);
+      await db.from("prospect_settings").upsert({ business_id: businessId, places_key_ref: ref, updated_at: new Date().toISOString() });
+      return json({ ok: true });
+    }
+
+    if (admin && action === "mail_connect") {
+      if (!businessId) return json({ ok: false, error: "Business manquant." });
+      const str = (k: string) => String(body[k] ?? "").trim();
+      const box: MailBox = {
+        email: str("email").toLowerCase(),
+        fromName: str("from_name"),
+        username: str("username") || str("email"),
+        password: String(body.password ?? ""),
+        smtpHost: str("smtp_host"),
+        smtpPort: Number(body.smtp_port ?? 465),
+        imapHost: str("imap_host"),
+        imapPort: Number(body.imap_port ?? 993),
+      };
+      const { data: cur } = await db.from("prospect_settings").select("mail_secret_ref").eq("business_id", businessId).maybeSingle();
+      // Mot de passe laissé vide : on garde celui déjà enregistré.
+      if (!box.password && cur?.mail_secret_ref) box.password = (await readToken(db, cur.mail_secret_ref)) ?? "";
+      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(box.email) || !box.smtpHost || !box.imapHost || !box.password) {
+        return json({ ok: false, error: "Adresse, serveurs et mot de passe sont nécessaires." });
+      }
+      const problem = await testMailBox(box);
+      if (problem) return json({ ok: false, error: problem });
+      const ref = await storeToken(db, box.password, `prospect:mail:${businessId}`, cur?.mail_secret_ref);
+      await db.from("prospect_settings").upsert({
+        business_id: businessId,
+        mail_email: box.email,
+        mail_from_name: box.fromName || null,
+        mail_username: box.username,
+        smtp_host: box.smtpHost,
+        smtp_port: box.smtpPort,
+        imap_host: box.imapHost,
+        imap_port: box.imapPort,
+        mail_secret_ref: ref,
+        mail_status: "connected",
+        mail_error: null,
+        imap_last_uid: null,
+        updated_at: new Date().toISOString(),
+      });
+      return json({ ok: true });
+    }
+
+    if (admin && action === "reply") {
+      // Réponse écrite (ou validée) dans le panel, envoyée dans le fil de la conversation.
+      const prospectId = String(body.prospect_id ?? "");
+      const text = String(body.body ?? "").trim();
+      if (!text) return json({ ok: false, error: "Message vide." });
+      const { data: p } = await db.from("prospects").select("id, business_id, name, email, domain, language, status, stop_token").eq("id", prospectId).single<ProspectRow>();
+      if (!p?.email) return json({ ok: false, error: "Prospect sans adresse." });
+      const { data: s } = await db.from("prospect_settings").select("*").eq("business_id", p.business_id).single<Settings>();
+      const box = s ? await mailBox(db, s) : null;
+      if (!s || !box) return json({ ok: false, error: "Boîte mail non connectée." });
+      const { data: last } = await db.from("prospect_messages").select("subject, message_id").eq("prospect_id", p.id).not("message_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const subject = last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : "Re:";
+      const full = [text, s.signature.trim()].filter(Boolean).join("\n\n");
+      const messageId = await sendMail(box, { to: p.email, subject, text: full, inReplyTo: last?.message_id ?? null, unsubscribeUrl: stopUrl(p.stop_token) });
+      await db.from("prospect_messages").insert({
+        prospect_id: p.id,
+        business_id: p.business_id,
+        direction: "out",
+        subject,
+        body: text,
+        status: "sent",
+        sent_at: new Date().toISOString(),
+        message_id: messageId || null,
+      });
+      return json({ ok: true });
+    }
+
+    // Passage des agents : tous les business actifs (cron), ou un seul avec une étape précise (panel).
+    let query = db.from("prospect_settings").select("*").eq("enabled", true);
+    if (businessId) query = query.eq("business_id", businessId);
+    const { data: list } = await query;
+    const only = typeof body.step === "string" ? body.step : undefined;
+    const results: Record<string, unknown> = {};
+    for (const s of (list ?? []) as Settings[]) results[s.business_id] = await tick(db, s, only);
+    if (!admin) await heartbeat(db, "prospect", true, `${Object.keys(results).length} business`);
+    return json({ ok: true, results });
+  } catch (e) {
+    console.error("prospect", e);
+    return json({ ok: false, error: e instanceof Error ? e.message : "Erreur inattendue." }, 500);
+  }
+});

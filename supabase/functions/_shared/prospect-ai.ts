@@ -1,0 +1,133 @@
+// Agents « Commercial » et « Tri des réponses » : Claude rédige la séquence et classe les réponses reçues.
+
+const MODEL = "claude-sonnet-5-5";
+
+async function claudeJson<T>(system: string, user: string, schema: Record<string, unknown>, maxTokens = 2000): Promise<T> {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) throw new Error("ANTHROPIC_API_KEY absente des secrets Supabase.");
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: maxTokens,
+      system,
+      output_config: { effort: "low", format: { type: "json_schema", schema } },
+      messages: [{ role: "user", content: user }],
+    }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  const data = (await res.json().catch(() => ({}))) as { content?: { type: string; text?: string }[]; error?: { message?: string }; stop_reason?: string };
+  if (!res.ok) throw new Error(`Claude : ${data.error?.message ?? `erreur ${res.status}`}`);
+  if (data.stop_reason === "refusal") throw new Error("Claude a refusé de rédiger ce message.");
+  const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error("Réponse de Claude illisible.");
+  }
+}
+
+const LANG = { fr: "français (Suisse romande, vouvoiement)", de: "allemand de Suisse (Hochdeutsch, « Sie », orthographe suisse avec ss)", it: "italien (Suisse italienne, « Lei »)" } as const;
+
+export type Draft = {
+  pertinent: boolean;
+  score: number;
+  resume: string;
+  angle: string;
+  emails: { subject: string; body: string }[];
+};
+
+const DRAFT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["pertinent", "score", "resume", "angle", "emails"],
+  properties: {
+    pertinent: { type: "boolean", description: "false si l'entreprise n'est clairement pas une cible (pas du bâtiment, grande entreprise, plateforme, commerce de détail…)." },
+    score: { type: "integer", description: "Pertinence de 0 à 100." },
+    resume: { type: "string", description: "Ce que fait l'entreprise, en une phrase, d'après son site." },
+    angle: { type: "string", description: "Le point précis de leur façon de travailler sur lequel le message s'appuie." },
+    emails: {
+      type: "array",
+      description: "Exactement 3 messages : le premier e-mail, puis deux relances courtes.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["subject", "body"],
+        properties: { subject: { type: "string" }, body: { type: "string" } },
+      },
+    },
+  },
+};
+
+export async function draftSequence(input: {
+  language: "fr" | "de" | "it";
+  pitch: string;
+  signature: string;
+  senderName: string;
+  company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
+  siteText: string;
+}): Promise<Draft> {
+  const system = [
+    `Tu es le commercial d'une petite entreprise suisse. Tu écris en ${LANG[input.language]}.`,
+    "Tu rédiges un premier e-mail de prise de contact à une entreprise précise, puis deux relances, comme une vraie personne qui a regardé leur site.",
+    "Ce que tu proposes (en ses mots) :",
+    input.pitch.trim() || "(non précisé)",
+    "",
+    "Règles strictes :",
+    "- Personnel et précis : une phrase qui montre que tu connais leur entreprise (métier, ville, un détail réel tiré de leur site). Jamais de flatterie creuse.",
+    "- N'invente rien : aucun fait, chiffre, client ou résultat qui n'est ni dans leur site ni dans la proposition. Pas de faux prénom de destinataire.",
+    "- Court : 60 à 110 mots pour le premier e-mail, 30 à 60 pour chaque relance. Texte brut, pas de liste à puces, pas de gras, pas d'emoji.",
+    "- Un seul appel à l'action simple, sous forme de question (ex. « Je vous montre en 10 minutes ? »). Au plus un lien, seulement s'il figure dans la proposition.",
+    "- Objet court (3 à 7 mots), naturel, sans majuscules partout ni point d'exclamation, pas trompeur (pas de « Re: »).",
+    "- Relances : se rattachent au premier message sans le répéter, apportent un angle ou un bénéfice différent ; la dernière est polie et donne une porte de sortie.",
+    "- Ne mets ni signature ni lien de désinscription : ils sont ajoutés automatiquement.",
+    `- Formule d'appel neutre (« Bonjour, » / « Grüezi, » / « Buongiorno, ») et termine par une formule de politesse courte suivie de « ${input.senderName} ».`,
+    "- Si l'entreprise n'est clairement pas une cible, mets pertinent à false (rédige quand même les messages).",
+  ].join("\n");
+  const c = input.company;
+  const user = [
+    `Entreprise : ${c.name}`,
+    `Catégorie Google Maps : ${c.category ?? "?"}`,
+    `Ville : ${c.city ?? "?"}`,
+    `Note Google : ${c.rating ?? "?"} (${c.reviews ?? 0} avis)`,
+    `Site : ${c.website ?? "?"}`,
+    "",
+    "Contenu de leur site (extrait) :",
+    input.siteText.slice(0, 7000) || "(site illisible)",
+  ].join("\n");
+  const draft = await claudeJson<Draft>(system, user, DRAFT_SCHEMA, 2500);
+  draft.emails = (draft.emails ?? []).slice(0, 3).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
+  if (!draft.emails.length) throw new Error("Claude n'a rédigé aucun message.");
+  draft.score = Math.max(0, Math.min(100, Math.round(draft.score)));
+  return draft;
+}
+
+export type ReplyLabel = "interested" | "not_now" | "not_interested" | "stop" | "auto_reply" | "other";
+
+const REPLY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["label", "resume", "suggestion"],
+  properties: {
+    label: {
+      type: "string",
+      enum: ["interested", "not_now", "not_interested", "stop", "auto_reply", "other"],
+      description:
+        "interested : veut en savoir plus, un rendez-vous, un essai, pose une question d'achat. not_now : pas le moment, recontacter plus tard. not_interested : non merci. stop : demande de ne plus être contacté, se plaint, menace. auto_reply : absence, accusé automatique. other : autre.",
+    },
+    resume: { type: "string", description: "Ce que dit la réponse, en une phrase en français." },
+    suggestion: { type: "string", description: "Proposition de réponse courte, dans la langue du message reçu (vide pour stop et auto_reply)." },
+  },
+};
+
+export async function classifyReply(input: { sent: string; reply: string; pitch: string }) {
+  const system = [
+    "Tu tries les réponses à des e-mails de prospection d'une petite entreprise suisse.",
+    "Classe la réponse, résume-la en français, et propose une réponse courte et naturelle si elle mérite une suite.",
+    "Dans le doute entre not_interested et stop, choisis stop. Une demande de retrait de liste, même polie, est stop.",
+    `Ce que propose l'entreprise : ${input.pitch.slice(0, 1500)}`,
+  ].join("\n");
+  const user = `Message envoyé :\n${input.sent.slice(0, 3000)}\n\nRéponse reçue :\n${input.reply.slice(0, 6000)}`;
+  return claudeJson<{ label: ReplyLabel; resume: string; suggestion: string }>(system, user, REPLY_SCHEMA, 1200);
+}

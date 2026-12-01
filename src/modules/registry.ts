@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Activity, FolderKanban, Megaphone, Radar } from "lucide-react";
+import { Activity, Crosshair, FolderKanban, Megaphone, Radar } from "lucide-react";
 
 export type ModuleTab = { href: string; label: string };
 
@@ -61,6 +61,19 @@ export const MODULES: ModuleDefinition[] = [
     icon: Radar,
     basePath: "veille",
     tabs: [{ href: "", label: "Veille" }],
+  },
+  {
+    id: "prospection",
+    label: "Prospection",
+    description: "Agents qui trouvent des entreprises sur Google Maps, lisent leur site, écrivent un e-mail personnalisé avec relances et trient les réponses.",
+    icon: Crosshair,
+    basePath: "prospection",
+    tabs: [
+      { href: "", label: "Pipeline" },
+      { href: "/a-appeler", label: "À appeler" },
+      { href: "/recherches", label: "Recherches" },
+      { href: "/reglages", label: "Réglages" },
+    ],
   },
 ];
 
