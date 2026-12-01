@@ -12,7 +12,7 @@ export function prospectionBoard(s: OfficeStats): BoardData {
     kpis: [
       { label: "Contactées", value: n(s.contacted30) },
       { label: "Réponses", value: n(s.replies30) },
-      { label: "Intéressées", value: n(s.interested) },
+      { label: "Intéressées (en cours)", value: n(s.interested) },
       { label: "Trouvées", value: n(s.found30) },
     ],
     bars: [
@@ -20,7 +20,7 @@ export function prospectionBoard(s: OfficeStats): BoardData {
       { label: "Avec e-mail", value: s.emails30 },
       { label: "Contactées", value: s.contacted30 },
       { label: "Réponses", value: s.replies30 },
-      { label: "Intéressées", value: s.interested },
+      { label: "Intéressées (en cours)", value: s.interested },
     ],
   };
 }
