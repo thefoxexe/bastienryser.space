@@ -12,7 +12,7 @@ import { SUPABASE_URL } from "../_shared/env.ts";
 import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
 import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
 import { defaultSearches } from "../_shared/prospect-searches.ts";
-import { fetchReplies, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
+import { fetchReplies, htmlEmail, htmlToText, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, authorize, heartbeat, isAdminRequest, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
 
@@ -41,7 +41,11 @@ type Settings = {
   places_day: string | null;
   places_day_calls: number;
   knowledge: string;
+  signature_html: string | null;
 };
+
+/** Signature en texte brut : la signature texte, sinon celle tirée de la signature HTML. */
+const textSignature = (s: Settings) => s.signature.trim() || (s.signature_html ? htmlToText(s.signature_html) : "");
 
 type AgentId = "chercheur" | "analyste" | "commercial" | "courrier";
 
@@ -324,9 +328,10 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: bo
       inReplyTo = first.message_id;
       subject = /^re:/i.test(first.subject) ? first.subject : `Re: ${first.subject}`;
     }
-    const text = [msg.body.trim(), s.signature.trim(), `--\n${STOP_LINE[p.language] ?? STOP_LINE.fr} ${stopUrl(p.stop_token)}`].filter(Boolean).join("\n\n");
+    const text = [msg.body.trim(), textSignature(s), `--\n${STOP_LINE[p.language] ?? STOP_LINE.fr} ${stopUrl(p.stop_token)}`].filter(Boolean).join("\n\n");
+    const html = s.signature_html?.trim() ? htmlEmail(msg.body, s.signature_html, { label: STOP_LINE[p.language] ?? STOP_LINE.fr, url: stopUrl(p.stop_token) }) : null;
     try {
-      const messageId = await sendMail(box, { to: p.email, subject, text, inReplyTo, unsubscribeUrl: stopUrl(p.stop_token) });
+      const messageId = await sendMail(box, { to: p.email, subject, text, html, inReplyTo, unsubscribeUrl: stopUrl(p.stop_token) });
       const now = new Date();
       await db.from("prospect_messages").update({ status: "sent", sent_at: now.toISOString(), message_id: messageId || null, subject, error: null }).eq("id", msg.id);
       await db.from("prospects").update({ status: "contacted", last_contact_at: now.toISOString(), updated_at: now.toISOString() }).eq("id", p.id);
@@ -731,8 +736,9 @@ Deno.serve(async (req) => {
       if (!s || !box) return json({ ok: false, error: "Boîte mail non connectée." });
       const { data: last } = await db.from("prospect_messages").select("subject, message_id").eq("prospect_id", p.id).not("message_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
       const subject = last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : "Re:";
-      const full = [text, s.signature.trim()].filter(Boolean).join("\n\n");
-      const messageId = await sendMail(box, { to: p.email, subject, text: full, inReplyTo: last?.message_id ?? null, unsubscribeUrl: stopUrl(p.stop_token) });
+      const full = [text, textSignature(s)].filter(Boolean).join("\n\n");
+      const html = s.signature_html?.trim() ? htmlEmail(text, s.signature_html, null) : null;
+      const messageId = await sendMail(box, { to: p.email, subject, text: full, html, inReplyTo: last?.message_id ?? null, unsubscribeUrl: stopUrl(p.stop_token) });
       await db.from("prospect_messages").insert({
         prospect_id: p.id,
         business_id: p.business_id,

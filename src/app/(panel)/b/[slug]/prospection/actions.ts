@@ -33,6 +33,7 @@ const settingsSchema = z.object({
   followup2: z.coerce.number().int().min(2).max(45).catch(9),
   pitch: z.string().max(4000, "Proposition trop longue (4000 caractères au plus)."),
   signature: z.string().max(1000, "Signature trop longue."),
+  signatureHtml: z.string().max(20000, "Signature HTML trop longue (20 000 caractères au plus).").default(""),
 });
 
 export async function saveSettings(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -52,6 +53,11 @@ export async function saveSettings(_prev: FormState, formData: FormData): Promis
     followup_days: [d.followup1, d.followup2].slice(0, d.followups),
     pitch: d.pitch.trim(),
     signature: d.signature.trim(),
+    // Signature HTML : les scripts et gestionnaires d'événements sont retirés (ignorés par les messageries de toute façon).
+    signature_html: d.signatureHtml
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .trim(),
     updated_at: new Date().toISOString(),
   });
   if (error) return { error: "Enregistrement impossible." };

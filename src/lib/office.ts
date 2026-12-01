@@ -27,7 +27,15 @@ export type Agent = {
 
 export type OfficeEvent = { agent: AgentId | "ceo"; text: string; at: string };
 
-export type OfficeStats = { contacted30: number; replies30: number; interested: number; scheduledPosts: number; published30: number };
+export type OfficeStats = {
+  found30: number;
+  emails30: number;
+  contacted30: number;
+  replies30: number;
+  interested: number;
+  scheduledPosts: number;
+  published30: number;
+};
 
 export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: OfficeStats; generatedAt: string };
 
@@ -82,6 +90,8 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     interested,
     published30,
     recentLogs,
+    found30,
+    emails30,
   ] = await Promise.all([
     supabase.from("agents").select("id, enabled"),
     supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls").eq("enabled", true),
@@ -101,6 +111,8 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "interested")),
     count(supabase.from("post_targets").select("id", { count: "exact", head: true }).eq("status", "published").gte("published_at", since30)),
     supabase.from("agent_logs").select("agent, message, level, created_at").gte("created_at", since).order("created_at", { ascending: false }).limit(30),
+    count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since30)),
+    count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since30).not("email", "is", null)),
   ]);
 
   const enabled = new Map((agentsRes.data ?? []).map((a) => [a.id as string, a.enabled as boolean]));
@@ -177,7 +189,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   return {
     agents,
     events: events.slice(0, 20),
-    stats: { contacted30, replies30, interested, scheduledPosts: scheduled, published30 },
+    stats: { found30, emails30, contacted30, replies30, interested, scheduledPosts: scheduled, published30 },
     generatedAt: new Date().toISOString(),
   };
 }

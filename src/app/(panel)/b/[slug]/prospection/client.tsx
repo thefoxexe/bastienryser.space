@@ -368,26 +368,28 @@ export function SettingsForm({ settings, slug }: { settings: ProspectSettings; s
       </label>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="p-pitch" className="text-[13px] font-medium">
-          Ce que tu proposes
+          Ce que tu proposes (le but des e-mails)
         </label>
         <Textarea
           id="p-pitch"
           name="pitch"
           defaultValue={settings.pitch}
           maxLength={4000}
-          className="min-h-36"
-          placeholder={
-            "Cantia, logiciel suisse de gestion pour artisans et PME du bâtiment : devis, factures QR, planning, rapports, heures, salaires et TVA au même endroit. Dès CHF 39.–/mois, 14 jours d'essai, 3 mois offerts pour les entreprises qui démarrent (cantia.ch/nouvelle-entreprise). Objectif du message : proposer une démo de 10 minutes."
-          }
+          className="min-h-32"
+          placeholder="Proposer une démo de 10 minutes ou l'essai gratuit de 14 jours ; mettre en avant les devis dictés sur le chantier et la facture QR."
         />
-        <p className="text-[12px] text-muted">L&apos;IA ne parle que de ce qui est écrit ici : prix, offres et liens exacts.</p>
+        <p className="text-[12px] text-muted">
+          Le message que tu veux faire passer et ce que tu demandes au prospect (démo, essai, appel). Les faits sur le produit (fonctionnalités, prix, offres) sont dans la fiche produit : la commerciale combine les deux pour chaque entreprise.
+        </p>
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="p-sig" className="text-[13px] font-medium">
-          Signature
+          Signature texte
         </label>
-        <Textarea id="p-sig" name="signature" defaultValue={settings.signature} maxLength={1000} className="min-h-20" placeholder={"Bastien Ryser\nCantia · cantia.ch\n+41 …"} />
+        <Textarea id="p-sig" name="signature" defaultValue={settings.signature} maxLength={1000} className="min-h-20" placeholder={"L'équipe Cantia\ncantia.ch · +41 …"} />
+        <p className="text-[12px] text-muted">Utilisée dans la version texte des e-mails (et partout si tu ne mets pas de signature HTML).</p>
       </div>
+      <SignatureHtmlField initial={settings.signature_html} />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="p-mode" className="text-[13px] font-medium">
@@ -438,6 +440,35 @@ export function SettingsForm({ settings, slug }: { settings: ProspectSettings; s
         {pending ? <Loader2 className="animate-spin" /> : null} Enregistrer
       </Button>
     </form>
+  );
+}
+
+function SignatureHtmlField({ initial }: { initial: string }) {
+  const [html, setHtml] = useState(initial);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor="p-sig-html" className="text-[13px] font-medium">
+        Signature HTML (facultatif)
+      </label>
+      <Textarea
+        id="p-sig-html"
+        name="signatureHtml"
+        value={html}
+        onChange={(e) => setHtml(e.target.value)}
+        maxLength={20000}
+        className="min-h-28 font-mono text-[12px]"
+        placeholder='<table style="font-family:Arial;font-size:13px">…</table>'
+      />
+      <p className="text-[12px] text-muted">
+        Colle le code HTML de ta signature (générateur de signature, styles en ligne). Les e-mails partent alors en HTML sobre avec cette signature, et en texte pour les messageries qui n&apos;affichent pas le HTML. Les images doivent être hébergées en ligne (adresse https).
+      </p>
+      {html.trim() ? (
+        <div className="overflow-hidden rounded-[12px] bg-white p-3 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)]">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-[#8a8f94]">Aperçu</p>
+          <iframe title="Aperçu de la signature" sandbox="" srcDoc={`<!doctype html><html><body style="margin:0;font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#1d1d1f">${html}</body></html>`} className="h-40 w-full bg-white" />
+        </div>
+      ) : null}
+    </div>
   );
 }
 

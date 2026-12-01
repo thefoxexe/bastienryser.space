@@ -1801,6 +1801,12 @@ from public.businesses b
 where b.id = s.business_id and b.slug = 'cantia' and s.knowledge = '';
 
 -- ===========================================================================
+-- 20261025003100_signature_html.sql
+-- ===========================================================================
+-- Signature HTML (copiée depuis un générateur de signature) : ajoutée à la version HTML des e-mails de prospection.
+alter table public.prospect_settings add column if not exists signature_html text not null default '' check (length(signature_html) <= 20000);
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1838,7 +1844,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025002700', 'music_options_avatars'),
   ('20261025002800', 'prospection'),
   ('20261025002900', 'prospection_free'),
-  ('20261025003000', 'agents')
+  ('20261025003000', 'agents'),
+  ('20261025003100', 'signature_html')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

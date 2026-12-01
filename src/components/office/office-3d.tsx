@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Loader2, Settings2, X } from "lucide-react";
-import { AgentSwitch } from "@/app/(panel)/equipe/client";
+import { ArrowLeft, ArrowUpRight, Loader2, Settings2, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
-import type { LabelPos, OfficeEngine, ScreenData } from "./engine";
+import { prospectionBoard } from "./boards";
+import type { BoardData, Brand, LabelPos, OfficeEngine, Pick, ScreenData } from "./engine";
 
 const STATUS: Record<AgentStatus, { label: string; color: string }> = {
   working: { label: "Au travail", color: "var(--green)" },
@@ -55,7 +55,15 @@ function screenData(money: OfficeMoney, state: OfficeState): ScreenData {
  * Le bureau en 3D : toi dans ton bureau vitré avec l'écran des performances derrière, et l'open space
  * des agents. Chaque agent est une automatisation réelle ; son état est relu toutes les 30 secondes.
  */
-export function Office3D({ initial, money }: { initial: OfficeState; money: OfficeMoney }) {
+const BOARD_NAMES: Record<string, string> = {
+  perf: "Performances",
+  prospection: "Prospection",
+  reseaux: "Réseaux sociaux",
+  web: "Sites et Google",
+  finances: "Finances",
+};
+
+export function Office3D({ initial, money, boards, brand }: { initial: OfficeState; money: OfficeMoney; boards: BoardData[]; brand: Brand }) {
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<OfficeEngine | null>(null);
   const previous = useRef(new Map(initial.agents.map((a) => [a.id, a.lastAt])));
@@ -63,6 +71,7 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
   const [labels, setLabels] = useState<LabelPos[]>([]);
   const [chat, setChat] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -78,6 +87,8 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
             agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })),
             screen: screenData(money, initial),
             dark: isDark(),
+            boards,
+            brand,
           });
         } catch {
           setFailed(true);
@@ -85,7 +96,15 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
         }
         engine.current = mounted;
         mounted.onLabels(setLabels);
-        mounted.onPick(setPicked);
+        mounted.onPick((pick: Pick) => {
+          if (pick?.kind === "board") {
+            setPicked(null);
+            setFocused(pick.id);
+            mounted?.focus(pick.id);
+          } else {
+            setPicked(pick?.id ?? null);
+          }
+        });
         mounted.onChat((id, text) => setChat((c) => (text ? { ...c, [id]: text } : Object.fromEntries(Object.entries(c).filter(([k]) => k !== id)))));
         setReady(true);
       })
@@ -116,6 +135,7 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
         const eng = engine.current;
         eng?.setAgents(next.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })));
         eng?.setScreen(screenData(money, next));
+        eng?.setBoards([prospectionBoard(next.stats)]);
         for (const a of next.agents) {
           const before = previous.current.get(a.id);
           if (a.lastAt && a.lastAt !== before && a.handoff && a.status !== "off") {
@@ -144,39 +164,17 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
   return (
     <section className="overflow-hidden rounded-[22px] bg-surface shadow-card">
       {/* Barre de l'équipe : état, interrupteur, accès aux réglages */}
-      <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:px-5">
+      <div className="border-b border-border px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-[17px] font-semibold">Le bureau</h2>
             <p className="text-[12px] text-muted">
-              {working ? `${working} agent${working > 1 ? "s" : ""} au travail` : "Calme pour le moment"} · en direct, relu toutes les 30 s · fais glisser pour tourner
+              {working ? `${working} agent${working > 1 ? "s" : ""} au travail` : "Calme pour le moment"} · en direct · clique sur un écran pour zoomer
             </p>
           </div>
           <Link href="/equipe" className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
             <Settings2 className="size-3.5" /> Gérer l&apos;équipe
           </Link>
-        </div>
-        <div className="scrollbar-none -mx-1 flex gap-2 overflow-x-auto px-1">
-          {state.agents.map((a) => (
-            <div
-              key={a.id}
-              className={cn("flex shrink-0 items-center gap-2.5 rounded-[14px] bg-fill py-1.5 pl-2 pr-2.5 transition", picked === a.id && "shadow-[0_0_0_1.5px_var(--ink)]")}
-            >
-              <button type="button" onClick={() => setPicked(a.id)} className="flex items-center gap-2 text-left">
-                <span className="grid size-7 place-items-center rounded-full text-[12px] font-semibold text-white" style={{ background: a.color }}>
-                  {a.name[0]}
-                </span>
-                <span className="leading-tight">
-                  <span className="block text-[12px] font-semibold">{a.name}</span>
-                  <span className="flex items-center gap-1 text-[11px] text-muted">
-                    <span className="size-1.5 rounded-full" style={{ background: STATUS[a.status].color }} />
-                    {a.role}
-                  </span>
-                </span>
-              </button>
-              <AgentSwitch id={a.id} enabled={a.enabled} name={a.name} />
-            </div>
-          ))}
         </div>
       </div>
 
@@ -191,9 +189,22 @@ export function Office3D({ initial, money }: { initial: OfficeState; money: Offi
           <div className="absolute inset-0 grid place-items-center p-6 text-center text-[13px] text-muted">Ton navigateur ne peut pas afficher la 3D ici (WebGL désactivé).</div>
         ) : null}
 
+        {focused ? (
+          <button
+            type="button"
+            onClick={() => {
+              setFocused(null);
+              engine.current?.focus(null);
+            }}
+            className="absolute left-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
+          >
+            <ArrowLeft className="size-3.5" /> {BOARD_NAMES[focused] ?? "Tableau"} · retour au bureau
+          </button>
+        ) : null}
+
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
-          if (!l.visible) return null;
+          if (!l.visible || focused) return null;
           const a = l.id === "ceo" ? null : byId.get(l.id as Agent["id"]);
           const text = chat[l.id];
           return (

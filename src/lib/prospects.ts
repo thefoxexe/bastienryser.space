@@ -61,6 +61,7 @@ export type ProspectSettings = {
   followup_days: number[];
   pitch: string;
   signature: string;
+  signature_html: string;
   places_connected: boolean;
   mail_email: string | null;
   mail_from_name: string | null;
@@ -95,7 +96,7 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
 };
 
 const SETTINGS_COLUMNS =
-  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error, places_month, places_calls";
+  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, signature_html, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error, places_month, places_calls";
 
 export async function prospectSettings(businessId: string): Promise<ProspectSettings> {
   const supabase = await createClient();
@@ -110,6 +111,7 @@ export async function prospectSettings(businessId: string): Promise<ProspectSett
     followup_days: [4],
     pitch: "",
     signature: "",
+    signature_html: "",
     mail_email: null,
     mail_from_name: null,
     mail_username: null,

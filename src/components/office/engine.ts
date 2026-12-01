@@ -7,6 +7,9 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 export type EngineAgent = { id: string; name: string; color: string; status: "working" | "waiting" | "idle" | "alert" | "off" };
 export type ScreenData = { allTime: string; month: string; mrr: string | null; kpis: { label: string; value: string }[]; spark: number[] };
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
+export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
+export type Brand = { name: string; color: string; logoUrl: string | null };
+export type Pick = { kind: "agent" | "board"; id: string } | null;
 
 type Mode = "sit" | "walk" | "stand" | "talk";
 type V2 = { x: number; z: number };
@@ -413,6 +416,118 @@ function bigScreenTexture(data: ScreenData, dark: boolean) {
   return tex;
 }
 
+/** Taille de police qui fait tenir le texte dans la largeur donnée. */
+function fitFont(x: CanvasRenderingContext2D, text: string, maxW: number, size: number, weight: number, font: string) {
+  let s = size;
+  x.font = `${weight} ${s}px ${font}`;
+  while (s > 18 && x.measureText(text).width > maxW) {
+    s -= 2;
+    x.font = `${weight} ${s}px ${font}`;
+  }
+}
+
+/** Tableau mural : titre, chiffres clés, barres (entonnoir) et courbe. */
+function boardTexture(data: BoardData, accent: string) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 576;
+  const x = c.getContext("2d")!;
+  const g = x.createLinearGradient(0, 0, 1024, 576);
+  g.addColorStop(0, "#111417");
+  g.addColorStop(1, "#07090a");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 1024, 576);
+  const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
+  x.fillStyle = accent;
+  x.beginPath();
+  x.arc(58, 62, 9, 0, Math.PI * 2);
+  x.fill();
+  x.fillStyle = "#c9ced3";
+  x.font = `700 30px ${font}`;
+  x.fillText(data.title.toUpperCase(), 80, 73);
+  const hasSide = (data.bars && data.bars.length) || (data.spark && data.spark.length > 1);
+  const colW = hasSide ? 230 : 460;
+  data.kpis.slice(0, 4).forEach((k, i) => {
+    const px = 48 + (i % 2) * colW;
+    const py = 150 + Math.floor(i / 2) * 190;
+    x.fillStyle = "#8b9196";
+    x.font = `500 24px ${font}`;
+    x.fillText(k.label, px, py);
+    x.fillStyle = "#ffffff";
+    fitFont(x, k.value, colW - 24, 62, 700, font);
+    x.fillText(k.value, px, py + 70);
+  });
+  if (data.bars && data.bars.length) {
+    const max = Math.max(1, ...data.bars.map((b) => b.value));
+    data.bars.slice(0, 5).forEach((b, i) => {
+      const py = 120 + i * 82;
+      const w = Math.max(8, (b.value / max) * 420);
+      x.fillStyle = "rgba(255,255,255,0.06)";
+      x.beginPath();
+      x.roundRect(540, py, 440, 52, 12);
+      x.fill();
+      x.fillStyle = i === data.bars!.length - 1 ? "#3ddc70" : accent;
+      x.globalAlpha = 0.9 - i * 0.1;
+      x.beginPath();
+      x.roundRect(540, py, w, 52, 12);
+      x.fill();
+      x.globalAlpha = 1;
+      x.fillStyle = "#ffffff";
+      x.font = `600 24px ${font}`;
+      x.fillText(`${b.label} · ${b.value.toLocaleString("fr-CH")}`, 556, py + 34);
+    });
+  } else if (data.spark && data.spark.length > 1) {
+    const max = Math.max(...data.spark);
+    const min = Math.min(...data.spark);
+    const span = max - min || 1;
+    x.strokeStyle = "#3ddc70";
+    x.lineWidth = 6;
+    x.lineJoin = "round";
+    x.shadowColor = "rgba(61,220,112,0.55)";
+    x.shadowBlur = 20;
+    x.beginPath();
+    data.spark.forEach((v, i) => {
+      const px = 540 + (i / (data.spark!.length - 1)) * 440;
+      const py = 480 - ((v - min) / span) * 330;
+      if (i) x.lineTo(px, py);
+      else x.moveTo(px, py);
+    });
+    x.stroke();
+    x.shadowBlur = 0;
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
+function brandTexture(brand: Brand, logo: HTMLImageElement | null) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 512;
+  const x = c.getContext("2d")!;
+  x.clearRect(0, 0, 1024, 512);
+  const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
+  x.shadowColor = brand.color;
+  x.shadowBlur = 40;
+  const text = brand.name.toUpperCase().split("").join(" ");
+  const logoH = logo ? 200 : 0;
+  const logoW = logo ? logoH * (logo.width / logo.height || 1) : 0;
+  const gap = logo ? 48 : 0;
+  fitFont(x, text, 980 - logoW - gap, 128, 800, font);
+  const textW = x.measureText(text).width;
+  const start = (1024 - (logoW + gap + textW)) / 2;
+  if (logo) x.drawImage(logo, start, 256 - logoH / 2, logoW, logoH);
+  x.fillStyle = "#ffffff";
+  x.textAlign = "left";
+  x.textBaseline = "middle";
+  x.fillText(text, start + logoW + gap, 262);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // ---------------------------------------------------------------------------
 // Moteur
 // ---------------------------------------------------------------------------
@@ -420,16 +535,22 @@ function bigScreenTexture(data: ScreenData, dark: boolean) {
 export type OfficeEngine = {
   setAgents: (agents: EngineAgent[]) => void;
   setScreen: (data: ScreenData) => void;
+  setBoards: (boards: BoardData[]) => void;
+  /** Zoom sur un tableau (null = vue d'ensemble). */
+  focus: (id: string | null) => void;
   setDark: (dark: boolean) => void;
   /** Un agent va porter son travail à un autre (ou au CEO), puis revient à son poste. */
   handoff: (from: string, to: string) => void;
   onLabels: (cb: (labels: LabelPos[]) => void) => void;
-  onPick: (cb: (id: string | null) => void) => void;
+  onPick: (cb: (pick: Pick) => void) => void;
   onChat: (cb: (id: string, text: string | null) => void) => void;
   dispose: () => void;
 };
 
-export function createOffice(container: HTMLElement, init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean }): OfficeEngine {
+export function createOffice(
+  container: HTMLElement,
+  init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean; boards: BoardData[]; brand: Brand },
+): OfficeEngine {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let dark = init.dark;
   let p = palette(dark);
@@ -524,17 +645,32 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
   wallLeft.position.set(-10.15, 1.8, -1.25);
   wallLeft.receiveShadow = true;
   world.add(wallLeft);
-  // Fenêtres lumineuses
-  for (const x of [-1.5, 3.5, 8]) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.6), new THREE.MeshBasicMaterial({ color: dark ? 0x1b2a3c : 0xdcecff }));
-    win.position.set(x, 2.05, -6.99);
-    world.add(win);
-  }
-  for (const z of [-4.6, 1.6]) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.6), new THREE.MeshBasicMaterial({ color: dark ? 0x1b2a3c : 0xdcecff }));
-    win.position.set(-9.99, 2.05, z);
-    win.rotation.y = Math.PI / 2;
-    world.add(win);
+  // Tableaux de statistiques aux murs (cliquables : zoom)
+  const accent = init.brand.color || "#5b8def";
+  type Board = { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; tex: THREE.CanvasTexture; normal: THREE.Vector3 };
+  const boards = new Map<string, Board>();
+  const BOARD_SPOTS: Record<string, { pos: [number, number, number]; rotY: number; w: number }> = {
+    prospection: { pos: [0.1, 2.05, -6.96], rotY: 0, w: 3.1 },
+    reseaux: { pos: [3.7, 2.05, -6.96], rotY: 0, w: 3.1 },
+    web: { pos: [7.3, 2.15, -6.96], rotY: 0, w: 3.1 },
+    finances: { pos: [-9.96, 2.05, 1.0], rotY: Math.PI / 2, w: 3.1 },
+  };
+  for (const [id, spot] of Object.entries(BOARD_SPOTS)) {
+    const h = (spot.w * 9) / 16;
+    const frame = box(spot.w + 0.16, h + 0.16, 0.08, 0x111214, 0.04, 0.3);
+    frame.position.set(spot.pos[0] - (spot.rotY ? 0.05 : 0), spot.pos[1], spot.pos[2] - (spot.rotY ? 0 : 0.05));
+    frame.rotation.y = spot.rotY;
+    world.add(frame);
+    const data = init.boards.find((b) => b.id === id) ?? { id, title: id, kpis: [] };
+    const tex = boardTexture(data, accent);
+    const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spot.w, h), mat);
+    mesh.position.set(...spot.pos);
+    mesh.rotation.y = spot.rotY;
+    mesh.userData.board = id;
+    world.add(mesh);
+    const normal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), spot.rotY);
+    boards.set(id, { mesh, mat, tex, normal });
   }
   // Bureau du CEO : paroi vitrée avec porte
   const glassMat = new THREE.MeshPhysicalMaterial({ color: p.glass, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0, transmission: 0 });
@@ -556,16 +692,47 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
     world.add(top);
   }
 
-  // Grand écran derrière le CEO
+  // Derrière le CEO : mur à lattes en bois et enseigne rétroéclairée de l'entreprise
+  const slats = new THREE.Group();
+  for (let i = 0; i < 26; i++) {
+    const slat = box(0.12, 3.3, 0.06, dark ? 0x5a4634 : 0xb08a62, 0.02, 0.6);
+    slat.position.set(-9.85 + i * 0.22, 1.75, -6.94);
+    slats.add(slat);
+  }
+  world.add(slats);
+  let brandTex = brandTexture(init.brand, null);
+  const brandMat = new THREE.MeshBasicMaterial({ map: brandTex, transparent: true, toneMapped: false });
+  const brandSign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.1), brandMat);
+  brandSign.position.set(-7.05, 2.2, -6.86);
+  world.add(brandSign);
+  const brandGlow = new THREE.PointLight(new THREE.Color(init.brand.color || "#ffffff"), 1.4, 5, 2);
+  brandGlow.position.set(-7.05, 2.2, -6.3);
+  scene.add(brandGlow);
+  if (init.brand.logoUrl) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      brandTex.dispose();
+      brandTex = brandTexture(init.brand, img);
+      brandMat.map = brandTex;
+      brandMat.needsUpdate = true;
+    };
+    img.src = init.brand.logoUrl;
+  }
+
+  // Écran des performances sur le mur de gauche du bureau du CEO
   let screenTex = bigScreenTexture(init.screen, dark);
   const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false });
-  const bigScreen = new THREE.Mesh(new THREE.PlaneGeometry(5.3, 2.98), screenMat);
-  bigScreen.position.set(-7.05, 1.95, -6.96);
-  const bezel = box(5.5, 3.16, 0.08, 0x111214, 0.05, 0.3);
-  bezel.position.set(-7.05, 1.95, -7.01);
+  const bigScreen = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.25), screenMat);
+  bigScreen.position.set(-9.95, 1.95, -4.45);
+  bigScreen.rotation.y = Math.PI / 2;
+  bigScreen.userData.board = "perf";
+  const bezel = box(0.08, 2.41, 4.16, 0x111214, 0.04, 0.3);
+  bezel.position.set(-10.0, 1.95, -4.45);
   world.add(bezel, bigScreen);
-  const screenGlow = new THREE.PointLight(0x7fe6a5, 0.6, 6, 2);
-  screenGlow.position.set(-7.1, 1.9, -6.2);
+  boards.set("perf", { mesh: bigScreen, mat: screenMat, tex: screenTex, normal: new THREE.Vector3(1, 0, 0) });
+  const screenGlow = new THREE.PointLight(0x7fe6a5, 0.5, 5, 2);
+  screenGlow.position.set(-9.2, 1.9, -4.45);
   scene.add(screenGlow);
 
   // Mobilier
@@ -586,7 +753,7 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
   sofa.position.set(-9.3, 0, -3.6);
   sofa.rotation.y = Math.PI / 2;
   world.add(sofa);
-  world.add(plant(-9.3, -6.4, 1.1), plant(-4.6, -6.4, 0.9));
+  world.add(plant(-4.6, -6.4, 0.9), plant(-4.6, -2.6, 0.8));
 
   const deskScreens = new Map<string, THREE.MeshStandardMaterial>();
   for (const [id, d] of Object.entries(DESKS)) {
@@ -627,15 +794,54 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
   const lowTable = box(1.2, 0.35, 0.6, p.desk, 0.05);
   lowTable.position.set(LOUNGE.x, 0.18, LOUNGE.z - 0.5);
   world.add(lounge, loungeBack, lowTable);
-  const board = box(2.4, 1.3, 0.05, 0xffffff, 0.02, 0.2);
-  board.position.set(-1.5, 1.7, -6.95);
-  world.add(board);
-  for (let i = 0; i < 4; i++) {
-    const note = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshBasicMaterial({ color: [0xffe08a, 0x9fd4ff, 0xffb3c7, 0xb9f0c4][i] }));
-    note.position.set(-2.3 + i * 0.5, 1.75 + (i % 2) * 0.25, -6.92);
-    note.rotation.z = (i - 1.5) * 0.08;
-    world.add(note);
+  // Tapis de l'open space, suspensions au-dessus des postes, fauteuils et bibliothèque du CEO
+  const rug = new THREE.Mesh(new RoundedBoxGeometry(8.6, 0.02, 7.6, 2, 0.01), new THREE.MeshStandardMaterial({ color: dark ? 0x2f3236 : 0xe4ddd2, roughness: 0.95 }));
+  rug.position.set(3.0, 0.012, -1.8);
+  rug.receiveShadow = true;
+  world.add(rug);
+  const pendant = (x: number, z: number) => {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.9, 6), new THREE.MeshBasicMaterial({ color: 0x222222 }));
+    cord.position.set(x, 3.15, z);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.26, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.4, metalness: 0.4, side: THREE.DoubleSide }));
+    shade.position.set(x, 2.58, z);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffe2b0 }));
+    bulb.position.set(x, 2.46, z);
+    world.add(cord, shade, bulb);
+  };
+  for (const d of Object.values(DESKS)) pendant(d.x, d.z - 0.1);
+  pendant(CEO.desk.x, CEO.desk.z);
+  pendant(TABLE.x, TABLE.z);
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Group();
+    const seat = box(0.75, 0.38, 0.7, dark ? 0x6b5446 : 0x9c7a62, 0.14);
+    seat.position.y = 0.3;
+    const back = box(0.75, 0.5, 0.18, dark ? 0x6b5446 : 0x9c7a62, 0.08);
+    back.position.set(0, 0.62, 0.3);
+    arm.add(seat, back);
+    arm.position.set(CEO.desk.x + sx * 1.25, 0, -3.25);
+    arm.rotation.y = Math.PI + sx * 0.35;
+    world.add(arm);
   }
+  const shelf = new THREE.Group();
+  const shelfFrame = box(0.4, 2.2, 1.6, dark ? 0x5a4634 : 0xb08a62, 0.03);
+  shelfFrame.position.y = 1.1;
+  shelf.add(shelfFrame);
+  for (let row = 0; row < 4; row++) {
+    for (let i = 0; i < 6; i++) {
+      const book = box(0.28, 0.32 + ((i * 7) % 3) * 0.05, 0.12, [0x3b5b7a, 0xb85c38, 0x2f6b52, 0xd8c7a6, 0x6a4c93, 0x8a8f96][(i + row) % 6], 0.01);
+      book.position.set(0.04, 0.38 + row * 0.5, -0.62 + i * 0.22);
+      shelf.add(book);
+    }
+  }
+  shelf.position.set(-9.75, 0, -6.2);
+  world.add(shelf);
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.03, 16), frameMat);
+  lampBase.position.set(CEO.desk.x - 0.85, 0.8, CEO.desk.z + 0.2);
+  const lampHead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffe2b0 }));
+  lampHead.position.set(CEO.desk.x - 0.85, 1.2, CEO.desk.z + 0.2);
+  const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.4, 6), frameMat);
+  lampPole.position.set(CEO.desk.x - 0.85, 1.0, CEO.desk.z + 0.2);
+  world.add(lampBase, lampPole, lampHead);
   world.add(plant(9.4, -6.3, 1.2), plant(9.4, 3.9, 1.1), plant(-9.4, 3.9, 1.0), plant(-1.4, 3.9, 0.9), plant(6.4, -6.4, 0.8));
 
   // Personnages
@@ -706,7 +912,36 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
   // Interaction : survol et clic sur un personnage
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  let pickCb: ((id: string | null) => void) | null = null;
+  let pickCb: ((pick: Pick) => void) | null = null;
+  // Zoom : la caméra glisse jusqu'à un point face au tableau choisi, puis revient.
+  const home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+  let anim: { fromPos: THREE.Vector3; fromTarget: THREE.Vector3; toPos: THREE.Vector3; toTarget: THREE.Vector3; t0: number } | null = null;
+  let focused: string | null = null;
+  const animateTo = (pos: THREE.Vector3, target: THREE.Vector3) => {
+    anim = { fromPos: camera.position.clone(), fromTarget: controls.target.clone(), toPos: pos, toTarget: target, t0: performance.now() };
+  };
+  const focus = (id: string | null) => {
+    if (id && !boards.has(id)) return;
+    if (id && !focused) {
+      home.pos.copy(camera.position);
+      home.target.copy(controls.target);
+    }
+    if (!id && !focused) return;
+    focused = id;
+    controls.autoRotate = false;
+    controls.enabled = !id;
+    if (!id) {
+      animateTo(home.pos.clone(), home.target.clone());
+      return;
+    }
+    const b = boards.get(id)!;
+    const center = new THREE.Vector3();
+    b.mesh.getWorldPosition(center);
+    const geo = b.mesh.geometry as THREE.PlaneGeometry;
+    const width = geo.parameters.width;
+    const dist = (width / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, camera.aspect)) * 1.25 + 0.6;
+    animateTo(center.clone().add(b.normal.clone().multiplyScalar(dist)).add(new THREE.Vector3(0, 0.05, 0)), center);
+  };
   let downAt = { x: 0, y: 0 };
   const onDown = (e: PointerEvent) => {
     downAt = { x: e.clientX, y: e.clientY };
@@ -717,8 +952,11 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects([...people.values()].flatMap((x) => x.pickables), false);
-    pickCb?.((hits[0]?.object.userData.agent as string | undefined) ?? null);
+    const hits = raycaster.intersectObjects([...[...people.values()].flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh)], false);
+    const hit = hits[0]?.object;
+    const agent = hit?.userData.agent as string | undefined;
+    const board = hit?.userData.board as string | undefined;
+    pickCb?.(agent ? { kind: "agent", id: agent } : board ? { kind: "board", id: board } : null);
   };
   renderer.domElement.addEventListener("pointerdown", onDown);
   renderer.domElement.addEventListener("pointerup", onUp);
@@ -808,6 +1046,14 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
       person.pose(t + person.pos.x * 0.37);
     }
 
+    if (anim) {
+      const k = Math.min(1, (nowMs - anim.t0) / 900);
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      camera.position.lerpVectors(anim.fromPos, anim.toPos, e);
+      controls.target.lerpVectors(anim.fromTarget, anim.toTarget, e);
+      camera.lookAt(controls.target);
+      if (k >= 1) anim = null;
+    }
     // Petit balancement automatique de la caméra entre deux bornes.
     if (controls.autoRotate) {
       const az = controls.getAzimuthalAngle();
@@ -815,7 +1061,7 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
       if (az < -0.5) autoDir = 1;
       controls.autoRotateSpeed = 0.18 * autoDir;
     }
-    controls.update();
+    if (!anim && !focused) controls.update();
     renderer.render(scene, camera);
 
     if (labelCb && nowMs - lastLabels > 33) {
@@ -838,7 +1084,20 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
       screenTex = bigScreenTexture(data, dark);
       screenMat.map = screenTex;
       screenMat.needsUpdate = true;
+      const perf = boards.get("perf");
+      if (perf) perf.tex = screenTex;
     },
+    setBoards: (list) => {
+      for (const data of list) {
+        const b = boards.get(data.id);
+        if (!b || data.id === "perf") continue;
+        b.tex.dispose();
+        b.tex = boardTexture(data, accent);
+        b.mat.map = b.tex;
+        b.mat.needsUpdate = true;
+      }
+    },
+    focus,
     setDark: (d) => {
       dark = d;
       applyTheme();
@@ -868,6 +1127,8 @@ export function createOffice(container: HTMLElement, init: { agents: EngineAgent
         }
       });
       screenTex.dispose();
+      brandTex.dispose();
+      for (const b of boards.values()) b.tex.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

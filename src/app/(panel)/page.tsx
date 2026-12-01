@@ -1,36 +1,32 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, Clock, PenSquare, RotateCw } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, PenSquare, RotateCw } from "lucide-react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { BusinessMark } from "@/components/business-mark";
-import { NetworkChip, NetworkIcon } from "@/components/network-icon";
+import { NetworkIcon } from "@/components/network-icon";
 import { PostRow, postTitle } from "@/components/posts/post-row";
 import { Page } from "@/components/shell/page";
 import { Button, ButtonLink, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { listAlerts } from "@/lib/alerts";
-import { SiteDot } from "@/components/charts/site-dot";
-import { formatValue } from "@/components/charts/format";
 import { listActivity, listBusinesses, listPosts, metricsLast30Days, type PostSummary } from "@/lib/data";
 import { siteStatuses } from "@/lib/metrics";
-import { periodFrom } from "@/lib/finance";
-import { KpiStrip } from "@/components/kpi-strip";
 import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
 import { Office3D } from "@/components/office/office-3d";
+import { wallBoards } from "@/components/office/boards";
+import { visitorSeries } from "@/components/kpi-strip";
+import { metricSeries } from "@/lib/metrics";
 import { officeState } from "@/lib/office";
 import { cashOverview } from "@/lib/cash";
-import { SitesSearchCard } from "@/components/search-map/cards";
-import { allWorlds } from "@/lib/web-world";
-import { formatDate, formatNumber, formatTime, TIME_ZONE, zurichDayKey } from "@/lib/format";
+import { formatDate, formatTime, TIME_ZONE, zurichDayKey } from "@/lib/format";
 import { NETWORKS } from "@/lib/social/networks";
 import { retryTarget } from "./b/[slug]/reseaux/actions";
 
 export const metadata: Metadata = { title: "Tableau de bord" };
 
-export default async function DashboardPage({ searchParams }: PageProps<"/">) {
-  const period = periodFrom((await searchParams).periode, 30);
+export default async function DashboardPage() {
   const now = new Date();
   const in14 = new Date(now.getTime() + 14 * 86400_000);
   const [businesses, alerts, upcoming, recent, metrics, activity] = await Promise.all([
@@ -41,13 +37,40 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
     metricsLast30Days(),
     listActivity({ limit: 15 }),
   ]);
-  const [sites, cash, tasks, worlds, office] = await Promise.all([
+  const [sites, cash, tasks, office] = await Promise.all([
     siteStatuses(businesses),
     cashOverview(businesses),
     listOpenTasks({ limit: 6 }),
-    allWorlds(businesses),
     officeState(businesses.find((b) => b.modules.includes("prospection"))?.slug ?? null),
   ]);
+  const [visits, clicks] = await Promise.all([visitorSeries(businesses, 30), metricSeries({ metric: "search_clicks", trimTrailing: true, days: 30 })]);
+  const total = (vals: (number | null)[]) => (vals.some((v) => v !== null) ? vals.reduce<number>((a, v) => a + (v ?? 0), 0) : null);
+  const boards = wallBoards(
+    {
+      social: {
+        posts: metrics.reduce((a, m) => a + m.posts, 0),
+        reach: total(metrics.map((m) => m.reach)),
+        interactions: total(metrics.map((m) => m.interactions)),
+        followers: total(metrics.map((m) => m.followers)),
+      },
+      web: {
+        visits: visits ? visits.reduce((a, p) => a + p.value, 0) : null,
+        clicks: clicks ? clicks.reduce((a, p) => a + p.value, 0) : null,
+        sitesUp: sites.filter((x) => x.last?.ok).length,
+        sites: sites.length,
+        spark: (visits ?? []).map((p) => p.value),
+      },
+      money: {
+        year: cash.windows.year.income,
+        lastMonth: cash.windows.lastMonth.income,
+        best: cash.bestMonth?.value ?? null,
+        avg12: cash.avgMonth12,
+        monthly: cash.monthly.slice(-12).map((m) => m.income),
+      },
+    },
+    office.stats,
+  );
+  const brandBiz = businesses.find((b) => b.modules.includes("prospection")) ?? businesses[0];
 
   const byId = new Map(businesses.map((b) => [b.id, b]));
   const bizMap = new Map(businesses.map((b) => [b.id, { name: b.name, color: b.color }]));
@@ -77,6 +100,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       {/* Le bureau : toi et tes agents, en direct */}
       <Office3D
         initial={office}
+        boards={boards}
+        brand={{ name: brandBiz?.name ?? "Bastien's Space", color: brandBiz?.color ?? "#5b8def", logoUrl: brandBiz?.logo_url ?? null }}
         money={{ allTime: cash.windows.allTime.income, month: cash.windows.month.income, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value) }}
       />
 
@@ -158,10 +183,6 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
         </Card>
       ) : null}
 
-      {/* Le reste : audience, recherche, réseaux */}
-      <h2 className="pt-2 text-[22px] font-semibold">Le reste</h2>
-      <KpiStrip businesses={businesses} period={period} base="/" />
-
       {/* Cartes par business */}
       <section className="flex flex-col gap-4">
         <h2 className="text-[22px] font-semibold">Business</h2>
@@ -200,42 +221,6 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
         )}
       </section>
 
-      {/* Sites web */}
-      {sites.length ? (
-        <Card className="scroll-mt-6" id="sites">
-          <CardHeader
-            title="Sites web"
-            description={
-              sites.some((s) => s.last && !s.last.ok)
-                ? (() => {
-                    const n = sites.filter((s) => s.last && !s.last.ok).length;
-                    return `${n} site${n > 1 ? "s" : ""} injoignable${n > 1 ? "s" : ""} en ce moment`;
-                  })()
-                : sites.some((s) => s.last)
-                  ? "Tous les sites répondent"
-                  : "Vérifiés toutes les 5 minutes"
-            }
-          />
-          <ul className="grid gap-x-6 p-2 pt-3 sm:grid-cols-2 lg:grid-cols-3">
-            {sites.map((s) => {
-              const b = byId.get(s.business_id);
-              return (
-                <li key={s.url}>
-                  <Link href={b ? `/b/${b.slug}/donnees/sites` : "#"} className="flex items-center gap-3 rounded-[12px] px-3 py-2.5 transition-colors hover:bg-fill">
-                    <SiteDot ok={s.last ? s.last.ok : null} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] font-medium">{s.host}</span>
-                      <span className="block truncate text-[12px] text-muted">{b?.name}</span>
-                    </span>
-                    <span className="tabular text-[13px] text-muted">{s.uptime30d !== null ? formatValue(s.uptime30d, { kind: "percent" }) : "—"}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      ) : null}
-
       {/* Calendrier 14 jours */}
       <Card>
         <CardHeader title="14 prochains jours" description="Tous business confondus" />
@@ -243,56 +228,6 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
         <FourteenDays posts={upcoming} businesses={byId} start={now} />
       </Card>
 
-      <div className="grid gap-6">
-        {/* Chiffres 30 jours */}
-        <Card>
-          <CardHeader title="Réseaux, 30 derniers jours" description="Chiffres réels fournis par les API. « — » quand le réseau ne donne pas la donnée." />
-          <div className="overflow-x-auto p-2 pt-3">
-            {metrics.length ? (
-              <table className="w-full min-w-[520px] text-sm">
-                <thead>
-                  <tr className="text-left text-[12px] text-muted">
-                    <th className="px-3 py-2 font-medium">Compte</th>
-                    <th className="px-3 py-2 text-right font-medium">Posts</th>
-                    <th className="px-3 py-2 text-right font-medium">Portée</th>
-                    <th className="px-3 py-2 text-right font-medium">Interactions</th>
-                    <th className="px-3 py-2 text-right font-medium">Abonnés</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {metrics
-                    .sort((a, b) => (byId.get(a.business_id)?.name ?? "").localeCompare(byId.get(b.business_id)?.name ?? "") || a.network.localeCompare(b.network))
-                    .map((m) => {
-                      const b = byId.get(m.business_id);
-                      return (
-                        <tr key={`${m.business_id}:${m.network}`}>
-                          <td className="px-3 py-3">
-                            <span className="flex items-center gap-2.5">
-                              <NetworkChip network={m.network} />
-                              <span className="font-medium">{NETWORKS[m.network].label}</span>
-                              <span className="text-[12px] text-muted">{b?.name}</span>
-                            </span>
-                          </td>
-                          <td className="tabular px-3 py-2.5 text-right">{m.posts}</td>
-                          <td className="tabular px-3 py-2.5 text-right">{formatNumber(m.reach)}</td>
-                          <td className="tabular px-3 py-2.5 text-right">{formatNumber(m.interactions)}</td>
-                          <td className="tabular px-3 py-2.5 text-right">{formatNumber(m.followers)}</td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            ) : (
-              <EmptyState icon={<CalendarDays />} title="Pas encore de chiffres" description="Ils apparaissent après les premières publications et la récupération quotidienne." />
-            )}
-          </div>
-        </Card>
-
-
-      </div>
-
-      {/* Tout en bas : les recherches Google de chaque site, en trois groupes */}
-      <SitesSearchCard worlds={worlds} />
     </Page>
   );
 }

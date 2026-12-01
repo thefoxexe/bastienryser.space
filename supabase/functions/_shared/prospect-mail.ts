@@ -65,7 +65,7 @@ export async function testMailBox(box: MailBox): Promise<string | null> {
 
 export async function sendMail(
   box: MailBox,
-  m: { to: string; subject: string; text: string; inReplyTo?: string | null; unsubscribeUrl: string },
+  m: { to: string; subject: string; text: string; html?: string | null; inReplyTo?: string | null; unsubscribeUrl: string },
 ): Promise<string> {
   const t = transport(box);
   try {
@@ -74,6 +74,7 @@ export async function sendMail(
       to: m.to,
       subject: m.subject,
       text: m.text,
+      ...(m.html ? { html: m.html } : {}),
       ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: [m.inReplyTo] } : {}),
       // Désinscription en un clic reconnue par Gmail et Outlook.
       list: { unsubscribe: { url: m.unsubscribeUrl, comment: "Ne plus recevoir de message" } },
@@ -128,6 +129,37 @@ export async function fetchReplies(box: MailBox, sinceUid: number | null): Promi
     await client.logout().catch(() => {});
   }
   return { messages, lastUid };
+}
+
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/**
+ * Version HTML d'un e-mail : le texte tel quel (paragraphes), la signature HTML de l'utilisateur,
+ * puis la ligne de désinscription en petit. Mise en page sobre, comme un e-mail écrit à la main.
+ */
+export function htmlEmail(body: string, signatureHtml: string, stop: { label: string; url: string } | null) {
+  const paragraphs = body
+    .trim()
+    .split(/\n{2,}/)
+    .map((para) => `<p style="margin:0 0 14px">${esc(para).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  const unsub = stop
+    ? `<p style="margin:22px 0 0;font-size:11px;color:#8a8f94"><a href="${esc(stop.url)}" style="color:#8a8f94">${esc(stop.label.replace(/\s*:\s*$/, ""))}</a></p>`
+    : "";
+  return `<!doctype html><html><body style="margin:0;padding:0"><div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#1d1d1f;max-width:600px">${paragraphs}<div style="margin-top:18px">${signatureHtml}</div>${unsub}</div></body></html>`;
+}
+
+/** Texte brut tiré d'une signature HTML (pour la version texte de l'e-mail). */
+export function htmlToText(html: string) {
+  return html
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
 }
 
 /** Retire la partie citée (« Le … a écrit : », lignes en >) pour ne garder que la réponse. */
