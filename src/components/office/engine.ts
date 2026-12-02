@@ -1497,8 +1497,8 @@ export function createOffice(
   people.set("ceo", ceo);
 
   // Florian, le tyran originel : il ne travaille pas, il surveille.
-  // Florian : mulet blond presque blanc, yeux bleus, moustache rousse, t-shirt noir.
-  const florian = new Person("florian", 0x1c1c1f, 0xf1c6ab, 0xeee6d2, { x: 2, z: AISLE_Z }, { eyes: 0x3f86d9, mullet: true, mustache: 0xb8693a, stubble: 0x9a6a48 });
+  // Florian : coupe courte normale, châtain clair tirant sur le blond, yeux bleus, moustache rousse, t-shirt noir.
+  const florian = new Person("florian", 0x1c1c1f, 0xf1c6ab, 0xc9a368, { x: 2, z: AISLE_Z }, { eyes: 0x3f86d9, mustache: 0xb8693a, stubble: 0x9a6a48 });
   florian.tyrant = true;
   florian.root.scale.setScalar(1.06);
   florian.root.visible = false;
