@@ -285,7 +285,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         <button
           type="button"
           onClick={toggleFull}
-          className="absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur hover:bg-surface"
+          className="absolute right-[max(0.75rem,calc(env(safe-area-inset-right)+0.5rem))] top-[max(0.75rem,calc(env(safe-area-inset-top)+0.5rem))] z-30 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur hover:bg-surface"
           aria-label={full ? "Quitter le plein écran" : "Plein écran"}
         >
           {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />} {full ? "Quitter" : "Plein écran"}
@@ -307,7 +307,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
               setFocused(null);
               engine.current?.focus(null);
             }}
-            className="absolute left-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
+            className="absolute left-[max(0.75rem,calc(env(safe-area-inset-left)+0.5rem))] top-[max(0.75rem,calc(env(safe-area-inset-top)+0.5rem))] z-30 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
           >
             <ArrowLeft className="size-3.5" /> {BOARD_NAMES[focused] ?? "Tableau"} · retour au bureau
           </button>
@@ -479,7 +479,7 @@ function NextMail({ at, name }: { at: string; name: string }) {
   const now = useNow();
   const left = new Date(at).getTime() - now;
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-2.5 rounded-full bg-surface/90 py-1.5 pl-1.5 pr-3.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur">
+    <div className="pointer-events-none absolute bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] left-[max(0.75rem,calc(env(safe-area-inset-left)+0.5rem))] z-20 flex items-center gap-2.5 rounded-full bg-surface/90 py-1.5 pl-1.5 pr-3.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur">
       <span className="grid size-7 place-items-center rounded-full bg-ink text-ink-text">
         <Send className="size-3.5" />
       </span>

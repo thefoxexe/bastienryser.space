@@ -12,7 +12,7 @@ export function prospectionBoard(s: OfficeStats): BoardData {
     kpis: [
       { label: "Contactées", value: n(s.contacted30) },
       { label: "Réponses", value: n(s.replies30) },
-      { label: "Intéressées (en cours)", value: n(s.interested) },
+      { label: "Intéressées", value: n(s.interested) },
       { label: "Trouvées", value: n(s.found30) },
     ],
     bars: [

@@ -91,7 +91,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-black/35 p-3 backdrop-blur-[2px] sm:p-6" onClick={onClose}>
+    <div className="absolute inset-0 z-40 grid place-items-center bg-black/35 p-3 pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.5rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:p-6 sm:pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.5rem))]" onClick={onClose}>
       {/* Le moniteur : cadre noir, barre de l'application, contenu en direct */}
       <div
         className="flex h-full max-h-[640px] w-full max-w-[900px] flex-col rounded-[18px] bg-[#111214] p-2 shadow-[0_24px_80px_rgb(0_0_0/0.45)]"
