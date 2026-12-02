@@ -1586,8 +1586,9 @@ export function createOffice(
       m.needsUpdate = true;
     }
   }
-  // L'écran d'Enzo : son jeu de voiture, animé.
+  // L'écran d'Enzo : sa partie en cours (sa capture de jeu ; un jeu dessiné en attendant qu'elle charge).
   const game = gameScreen();
+  let gameShot = false;
   {
     const m = deskScreens.get("conseil_business");
     if (m) {
@@ -1595,6 +1596,13 @@ export function createOffice(
       m.map = game.tex;
       m.emissiveMap = game.tex;
       m.needsUpdate = true;
+      new THREE.TextureLoader().load("/office/enzo-game.jpg", (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        m.map = tex;
+        m.emissiveMap = tex;
+        m.needsUpdate = true;
+        gameShot = true;
+      });
     }
   }
   for (const m of ceoDesk.pick) {
@@ -2472,7 +2480,7 @@ export function createOffice(
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
     deliver(t);
-    game.tick(t);
+    if (!gameShot) game.tick(t);
     animateHearts(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {

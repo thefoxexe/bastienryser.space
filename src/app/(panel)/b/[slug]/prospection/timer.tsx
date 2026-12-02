@@ -17,9 +17,9 @@ export function NextSendTimer({ at, sentToday, limit, ready, name }: { at: strin
   const sending = left !== null && left <= 0;
   useEffect(() => {
     if (!sending) return;
-    // Laisse le temps à l'envoi de partir, puis recharge les chiffres.
-    const t = window.setTimeout(() => router.refresh(), 25_000);
-    return () => window.clearTimeout(t);
+    // L'envoi part dans les 20 secondes : on recharge les chiffres toutes les 6 secondes jusqu'au compte à rebours suivant.
+    const t = window.setInterval(() => router.refresh(), 6000);
+    return () => window.clearInterval(t);
   }, [sending, router]);
   const time = target ? new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: left! > 20 * 3600_000 ? "short" : undefined, hour: "2-digit", minute: "2-digit" }).format(target) : null;
 

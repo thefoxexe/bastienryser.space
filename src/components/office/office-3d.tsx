@@ -230,8 +230,9 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   }, []);
 
   // État réel toutes les 30 s : un agent qui vient de produire va porter son travail au suivant.
+  const refreshRef = useRef<() => void>(() => {});
   useEffect(() => {
-    const t = window.setInterval(async () => {
+    const refresh = async () => {
       try {
         const res = await fetch("/api/office", { cache: "no-store" });
         if (!res.ok) return;
@@ -256,9 +257,27 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
       } catch {
         // hors ligne : on garde le dernier état
       }
-    }, 30_000);
+    };
+    refreshRef.current = refresh;
+    const t = window.setInterval(refresh, 30_000);
     return () => window.clearInterval(t);
   }, [money]);
+
+  // Prochain e-mail : quelques secondes après l'heure prévue, on relit l'état (puis toutes les 6 s tant
+  // que l'envoi n'est pas confirmé), pour afficher tout de suite le compte à rebours suivant.
+  useEffect(() => {
+    if (!state.nextSendAt) return;
+    const wait = new Date(state.nextSendAt).getTime() - Date.now() + 6000;
+    let every = 0;
+    const first = window.setTimeout(() => {
+      refreshRef.current();
+      every = window.setInterval(() => refreshRef.current(), 6000);
+    }, Math.max(0, wait));
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+    };
+  }, [state.nextSendAt]);
 
   const byId = new Map(state.agents.map((a) => [a.id, a]));
   const pickedAgent: Agent | null = picked && picked !== "ceo" ? (byId.get(picked as Agent["id"]) ?? null) : null;
@@ -491,7 +510,7 @@ function NextMail({ at, name }: { at: string; name: string }) {
       </span>
       <span className="text-[12px] leading-tight">
         <span className="block text-muted">Prochain e-mail de {name}</span>
-        <span className="tabular block font-semibold">{left > 0 ? `dans ${countdown(left)}` : "part maintenant"}</span>
+        <span className="tabular block font-semibold">{left > 0 ? `dans ${countdown(left)}` : "envoi en cours…"}</span>
       </span>
     </div>
   );

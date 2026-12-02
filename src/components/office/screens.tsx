@@ -138,7 +138,10 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
           <div className="h-[3px] shrink-0 bg-[var(--brand)]" />
           <div className="min-h-0 flex-1 overflow-hidden">
             {who.id === "ceo" ? <CeoApp /> : null}
-            {who.id === "conseil_business" ? <RaceApp /> : null}
+            {who.id === "conseil_business" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src="/office/enzo-game.jpg" alt="La partie d'Enzo" className="block size-full object-cover" />
+            ) : null}
             {who.id === "conseil_web" ? <ChatApp /> : null}
             {who.id === "chercheur" ? <MapsApp /> : null}
             {who.id === "analyste" ? <ReaderApp /> : null}
@@ -591,132 +594,6 @@ function CeoApp() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Enzo : sa partie en cours (jeu de voiture, la console branchée sur l'écran)
-// ---------------------------------------------------------------------------
-
-function RaceApp() {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const x = canvas.getContext("2d");
-    if (!x) return;
-    let raf = 0;
-    let dist = 0;
-    let last = performance.now();
-    const traffic = [0.25, 0.55, 0.85].map((z, i) => ({ z, lane: i % 2 ? -0.5 : 0.45, color: ["#3b6fd6", "#f2c14e", "#2fa36b"][i] }));
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      const t = now / 1000;
-      const speed = 0.55 + Math.sin(t * 0.4) * 0.12;
-      dist += speed * dt;
-      const rect = canvas.getBoundingClientRect();
-      const W = Math.max(320, Math.round(rect.width));
-      const H = Math.max(200, Math.round(rect.height));
-      if (canvas.width !== W || canvas.height !== H) {
-        canvas.width = W;
-        canvas.height = H;
-      }
-      const horizon = H * 0.42;
-      // Ciel de fin de journée, soleil, collines et ville au loin
-      const sky = x.createLinearGradient(0, 0, 0, horizon);
-      sky.addColorStop(0, "#2b2d5c");
-      sky.addColorStop(0.55, "#e2724b");
-      sky.addColorStop(1, "#f6c46a");
-      x.fillStyle = sky;
-      x.fillRect(0, 0, W, horizon);
-      x.fillStyle = "#ffe39a";
-      x.beginPath();
-      x.arc(W * 0.7, horizon - H * 0.06, H * 0.07, 0, Math.PI * 2);
-      x.fill();
-      const curve = Math.sin(dist * 1.3) * 0.9 + Math.sin(dist * 0.37) * 0.6;
-      for (let i = 0; i < 26; i++) {
-        const bx = ((i * 71 - dist * 60 - curve * 30) % (W + 80) + W + 80) % (W + 80) - 40;
-        const bh = H * (0.05 + ((i * 37) % 11) / 90);
-        x.fillStyle = i % 3 ? "#4a3355" : "#5e3d63";
-        x.fillRect(bx, horizon - bh, 34, bh);
-        x.fillStyle = "rgba(255,214,120,0.6)";
-        for (let w = 0; w < 3; w++) x.fillRect(bx + 6 + w * 9, horizon - bh + 6, 4, 4);
-      }
-      // Route en perspective, bandes qui défilent, bords rouge et blanc
-      x.fillStyle = "#3f7a3a";
-      x.fillRect(0, horizon, W, H - horizon);
-      for (let y = Math.floor(horizon); y < H; y += 2) {
-        const k = (y - horizon) / (H - horizon);
-        const z = 1 / (k + 0.02);
-        const half = W * (0.04 + k * 0.62);
-        const cx = W / 2 + curve * W * 0.22 * (1 - k) * (1 - k);
-        const stripe = Math.floor(z * 0.9 + dist * 40) % 2 === 0;
-        x.fillStyle = stripe ? "#4a8a44" : "#3f7a3a";
-        x.fillRect(0, y, W, 2);
-        x.fillStyle = stripe ? "#d8d8d8" : "#c23a32";
-        x.fillRect(cx - half * 1.08, y, half * 2.16, 2);
-        x.fillStyle = stripe ? "#4d4f54" : "#46484c";
-        x.fillRect(cx - half, y, half * 2, 2);
-        if (stripe) {
-          x.fillStyle = "#f4f4f4";
-          x.fillRect(cx - Math.max(1, half * 0.02), y, Math.max(2, half * 0.04), 2);
-        }
-      }
-      // Voitures devant (on les double)
-      for (const car of traffic) {
-        car.z -= dt * (speed - 0.35) * 0.6;
-        if (car.z < 0.05) car.z += 1;
-        const k = 1 - car.z;
-        const y = horizon + k * k * (H - horizon);
-        const half = W * (0.04 + ((y - horizon) / (H - horizon)) * 0.62);
-        const cx = W / 2 + curve * W * 0.22 * (1 - (y - horizon) / (H - horizon)) ** 2 + car.lane * half;
-        const s = Math.max(0.15, (y - horizon) / (H - horizon));
-        x.fillStyle = car.color;
-        x.fillRect(cx - 40 * s, y - 34 * s, 80 * s, 30 * s);
-        x.fillStyle = "#1b2230";
-        x.fillRect(cx - 26 * s, y - 46 * s, 52 * s, 14 * s);
-      }
-      // Notre voiture, vue de derrière
-      const sway = Math.sin(t * 0.9) * W * 0.02 - curve * W * 0.015;
-      const cw = W * 0.2;
-      const cx = W / 2 - cw / 2 + sway;
-      const cy = H - H * 0.2;
-      x.fillStyle = "rgba(0,0,0,0.35)";
-      x.fillRect(cx - 6, cy + H * 0.12, cw + 12, H * 0.03);
-      x.fillStyle = "#c92d2d";
-      x.fillRect(cx, cy, cw, H * 0.12);
-      x.fillStyle = "#e4473b";
-      x.fillRect(cx + cw * 0.16, cy - H * 0.08, cw * 0.68, H * 0.09);
-      x.fillStyle = "#1a2231";
-      x.fillRect(cx + cw * 0.22, cy - H * 0.065, cw * 0.56, H * 0.06);
-      x.fillStyle = "#ffcf5a";
-      x.fillRect(cx + cw * 0.05, cy + H * 0.035, cw * 0.16, H * 0.025);
-      x.fillRect(cx + cw * 0.79, cy + H * 0.035, cw * 0.16, H * 0.025);
-      x.fillStyle = "#111";
-      x.fillRect(cx - cw * 0.04, cy + H * 0.08, cw * 0.2, H * 0.06);
-      x.fillRect(cx + cw * 0.84, cy + H * 0.08, cw * 0.2, H * 0.06);
-      // Tableau de bord du jeu : vitesse, position, chrono
-      const kmh = Math.round(140 + speed * 90);
-      x.fillStyle = "rgba(0,0,0,0.5)";
-      x.fillRect(W - 150, H - 62, 136, 48);
-      x.fillStyle = "#fff";
-      x.font = `700 ${Math.round(H * 0.07)}px -apple-system, BlinkMacSystemFont, sans-serif`;
-      x.fillText(`${kmh}`, W - 140, H - 26);
-      x.font = `500 ${Math.round(H * 0.035)}px -apple-system, sans-serif`;
-      x.fillText("km/h", W - 140 + x.measureText(String(kmh)).width * 2.1, H - 26);
-      x.fillStyle = "rgba(0,0,0,0.5)";
-      x.fillRect(14, 14, 120, 44);
-      x.fillStyle = "#fff";
-      x.font = `700 ${Math.round(H * 0.045)}px -apple-system, sans-serif`;
-      x.fillText(`Pos. ${1 + (Math.floor(dist * 2) % 4)}/8`, 24, 34);
-      const lap = (t % 90).toFixed(1);
-      x.font = `500 ${Math.round(H * 0.032)}px -apple-system, sans-serif`;
-      x.fillText(`Tour 2/3 · ${lap} s`, 24, 51);
-    };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-  return <canvas ref={ref} className="block size-full" aria-label="Partie de jeu de course en cours" />;
-}
 
 // ---------------------------------------------------------------------------
 // Prab : sa messagerie, toujours ouverte sur la conversation avec Babe (elle vit au Royaume-Uni)
