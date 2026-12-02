@@ -3,6 +3,7 @@ import { isAdmin } from "@/lib/auth";
 import { listBusinesses } from "@/lib/data";
 import { callEdgeFunction } from "@/lib/edge";
 import { createClient } from "@/lib/supabase/server";
+import { DEFAULT_SCHEDULE, onDuty, type Schedule } from "@/lib/schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,12 @@ async function screen(req: Request) {
   const db = await createClient();
   const id = biz.id;
   const headers = { "Cache-Control": "no-store" };
+
+  // Hors de ses horaires, l'ordinateur est en veille : rien n'est lu, rien n'est lancé. Seul le CEO reste allumé.
+  if (agent !== "ceo") {
+    const { data: row } = await db.from("agents").select("schedule").eq("id", agent).maybeSingle();
+    if (!onDuty((row?.schedule as Schedule | null) ?? DEFAULT_SCHEDULE)) return NextResponse.json({ asleep: true }, { headers });
+  }
 
   if (agent === "ceo") {
     // Ce que l'équipe apporte au CEO : réponses triées, e-mails à valider, nouveaux clients, avis des conseillers.

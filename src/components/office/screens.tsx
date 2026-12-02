@@ -38,6 +38,26 @@ const host = (url: string | null) => {
 };
 
 /** Relit les données de l'écran toutes les 4 secondes tant qu'il est ouvert. */
+/** Écran en veille : noir, logo de l'entreprise en filigrane, et l'heure à laquelle l'agent revient. */
+function Standby({ brand, name, back }: { brand: ScreenBrand; name: string; back: string }) {
+  return (
+    <div className="flex size-full flex-col items-center justify-center gap-4 bg-[#0b0b0d] text-white">
+      {brand.wordmarkUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={brand.wordmarkUrl} alt={brand.name} className="h-7 w-auto opacity-40" />
+      ) : (
+        <span className="text-[22px] font-bold tracking-[0.25em] text-white/40">{brand.name.toUpperCase()}</span>
+      )}
+      <div className="text-center">
+        <p className="text-[14px] font-medium text-white/70">En veille</p>
+        <p className="mt-1 text-[12px] text-white/40">
+          {name} n&apos;est pas au bureau{back ? ` · revient ${back}` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function useScreen<T>(agent: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | false>(false);
@@ -47,6 +67,7 @@ function useScreen<T>(agent: string) {
       try {
         const res = await fetch(`/api/office/screen?agent=${agent}`, { cache: "no-store", credentials: "same-origin" });
         const json = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+        if ((json as { asleep?: boolean } | null)?.asleep) throw new Error("en veille : pas au bureau");
         if (!res.ok || !json) throw new Error(res.status === 401 ? "session expirée : recharge la page" : json?.error ?? `erreur ${res.status}`);
         if (alive) {
           setData(json);
@@ -115,7 +136,23 @@ function useMonitorSize(stage: React.RefObject<HTMLDivElement | null>) {
   return size;
 }
 
-export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who; onClose: () => void; prospectionHref: string | null; brand: ScreenBrand }) {
+/**
+ * asleep : l'agent n'est pas à son poste (nuit, week-end, pause de midi). L'écran est en veille :
+ * aucune application ouverte, aucune donnée relue, rien ne tourne. Seul l'ordinateur du CEO reste allumé.
+ */
+export function AgentScreen({
+  who,
+  onClose,
+  prospectionHref,
+  brand,
+  asleep = null,
+}: {
+  who: Who;
+  onClose: () => void;
+  prospectionHref: string | null;
+  brand: ScreenBrand;
+  asleep?: { back: string } | null;
+}) {
   const now = useNow();
   const stage = useRef<HTMLDivElement>(null);
   const size = useMonitorSize(stage);
@@ -147,7 +184,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
                 {APP[who.id] ?? "Écran"} <span className="font-normal text-white/55">· {who.name}</span>
               </span>
               <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/70 @sm:inline-flex">
-                <span className="size-1.5 animate-pulse rounded-full bg-[var(--green)]" /> en direct
+                <span className={cn("size-1.5 rounded-full", asleep ? "bg-white/35" : "animate-pulse bg-[var(--green)]")} /> {asleep ? "en veille" : "en direct"}
               </span>
             </div>
             <div className="flex items-center gap-1">
@@ -166,18 +203,19 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
           </div>
           <div className="h-[3px] shrink-0 bg-[var(--brand)]" />
           <div className="min-h-0 flex-1 overflow-hidden">
-            {who.id === "ceo" ? <CeoApp /> : null}
-            {who.id === "conseil_business" ? (
+            {asleep ? <Standby brand={brand} name={who.name} back={asleep.back} /> : null}
+            {!asleep && who.id === "ceo" ? <CeoApp /> : null}
+            {!asleep && who.id === "conseil_business" ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src="/office/enzo-game.jpg" alt="La partie d'Enzo" className="block size-full object-cover" />
             ) : null}
-            {who.id === "conseil_web" ? <ChatApp /> : null}
-            {who.id === "chercheur" ? <MapsApp /> : null}
-            {who.id === "analyste" ? <ReaderApp /> : null}
-            {who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
-            {who.id === "fiduciaire" ? <OutboxApp name={who.name} agent="fiduciaire" /> : null}
-            {who.id === "courrier" ? <InboxApp /> : null}
-            {who.id === "community" ? <PlannerApp /> : null}
+            {!asleep && who.id === "conseil_web" ? <ChatApp /> : null}
+            {!asleep && who.id === "chercheur" ? <MapsApp /> : null}
+            {!asleep && who.id === "analyste" ? <ReaderApp /> : null}
+            {!asleep && who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
+            {!asleep && who.id === "fiduciaire" ? <OutboxApp name={who.name} agent="fiduciaire" /> : null}
+            {!asleep && who.id === "courrier" ? <InboxApp /> : null}
+            {!asleep && who.id === "community" ? <PlannerApp /> : null}
           </div>
         </div>
         <div className="mt-1.5 flex justify-center">

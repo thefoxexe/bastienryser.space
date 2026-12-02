@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
-import { presenceOf, zurichClock, type Schedule } from "@/lib/schedule";
+import { backAt, onDuty, presenceOf, zurichClock, type Schedule } from "@/lib/schedule";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -377,6 +377,18 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
             }
             prospectionHref={screenOf === "ceo" || STAFF_NAME[screenOf] ? null : byId.get(screenOf as Agent["id"])!.href}
             brand={{ name: brand.name, color: brand.color, wordmarkUrl: brand.wordmarkUrl ?? null }}
+            asleep={
+              // Seul l'ordinateur du CEO reste allumé ; les autres sont en veille hors de leurs horaires.
+              screenOf === "ceo"
+                ? null
+                : STAFF_NAME[screenOf]
+                  ? onDuty(STAFF_HOURS)
+                    ? null
+                    : { back: backAt(STAFF_HOURS) }
+                  : byId.get(screenOf as Agent["id"])!.onDuty
+                    ? null
+                    : { back: backAt(byId.get(screenOf as Agent["id"])!.schedule) }
+            }
             onClose={() => setScreenOf(null)}
           />
         ) : null}

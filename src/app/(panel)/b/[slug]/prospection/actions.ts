@@ -229,6 +229,7 @@ export async function runAgents(input: { businessId: string; slug: string; step?
   if (!res?.ok) return { error: edgeError(res, "Passage impossible.") };
   const r = res.results?.[input.businessId];
   if (!r) return { error: "Agents désactivés : active-les dans les réglages." };
+  if ("skipped" in r) return { error: "L'équipe n'est pas au bureau : les agents ne travaillent qu'à leurs horaires (page Équipe)." };
   return { report: r };
 }
 

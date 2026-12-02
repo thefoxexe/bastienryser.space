@@ -117,13 +117,14 @@ async function log(db: SupabaseClient, agent: AgentId, businessId: string, messa
   await db.from("agent_logs").insert({ agent, business_id: businessId, level, message: message.slice(0, 1000) });
 }
 
-/** Agents allumés (page Équipe). */
-/** Agents allumés et, sauf lancement manuel, à leur poste selon leur emploi du temps. */
-async function agentsOn(db: SupabaseClient, manual: boolean): Promise<{ on: Set<string>; schedules: Map<string, Schedule> }> {
+/**
+ * Agents allumés (page Équipe) et à leur poste selon leur emploi du temps, même pour un lancement manuel :
+ * hors de leurs heures, ils ne font rien (aucune lecture de boîte, aucune recherche, aucun crédit d'IA).
+ */
+async function agentsOn(db: SupabaseClient, _manual: boolean): Promise<{ on: Set<string>; schedules: Map<string, Schedule> }> {
   const { data } = await db.from("agents").select("id, enabled, schedule");
   const schedules = new Map((data ?? []).map((a) => [a.id as string, (a.schedule as Schedule | null) ?? DEFAULT_SCHEDULE]));
-  if (!data?.length) return { on: new Set(manual ? ["chercheur", "analyste", "commercial", "courrier", "fiduciaire"] : []), schedules };
-  return { on: new Set(data.filter((a) => a.enabled && (manual || onDuty(schedules.get(a.id)))).map((a) => a.id)), schedules };
+  return { on: new Set((data ?? []).filter((a) => a.enabled && onDuty(schedules.get(a.id))).map((a) => a.id)), schedules };
 }
 
 /** Réflexion activée pour cet agent (interrupteur de la page Équipe). */
