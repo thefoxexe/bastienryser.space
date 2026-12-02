@@ -16,7 +16,7 @@ export type ScreenData = { title?: string; allTimeLabel?: string; monthLabel?: s
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
 export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
-export type Pick = { kind: "agent" | "board"; id: string } | null;
+export type Pick = { kind: "agent" | "board" | "desk"; id: string } | null;
 
 type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax";
 type V2 = { x: number; z: number };
@@ -659,7 +659,7 @@ function desk(p: ReturnType<typeof palette>, wide = false) {
   papers.position.set(-w / 2 + 0.3, 0.79, 0.12);
   papers.rotation.y = 0.2;
   g.add(frame, screen, glow, stand, keyboard, mug, papers);
-  return { group: g, screen: screenMat };
+  return { group: g, screen: screenMat, pick: [frame, screen, glow, keyboard] };
 }
 
 function bigScreenTexture(data: ScreenData, dark: boolean) {
@@ -1187,11 +1187,17 @@ export function createOffice(
   world.add(plant(-4.6, -6.4, 0.9), plant(-4.6, -2.6, 0.8));
 
   const deskScreens = new Map<string, THREE.MeshStandardMaterial>();
+  // Ordinateurs cliquables : ouvrent l'écran de l'agent (ses vraies données).
+  const deskPicks: THREE.Object3D[] = [];
   for (const [id, d] of Object.entries(DESKS)) {
     const dsk = desk(p);
     dsk.group.position.set(d.x, 0, d.z);
     world.add(dsk.group);
     deskScreens.set(id, dsk.screen);
+    for (const m of dsk.pick) {
+      m.userData.desk = id;
+      deskPicks.push(m);
+    }
     const ch = chair(p.chair);
     ch.position.set(d.x, 0, d.z - 0.92);
     world.add(ch);
@@ -1863,12 +1869,25 @@ export function createOffice(
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects([...[...people.values()].filter((x) => x.root.visible).flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh)], false);
+    const hits = raycaster.intersectObjects([...[...people.values()].filter((x) => x.root.visible).flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh), ...deskPicks], false);
     const hit = hits[0]?.object;
     const agent = hit?.userData.agent as string | undefined;
     const board = hit?.userData.board as string | undefined;
-    pickCb?.(agent ? { kind: "agent", id: agent } : board ? { kind: "board", id: board } : null);
+    const deskId = hit?.userData.desk as string | undefined;
+    pickCb?.(deskId ? { kind: "desk", id: deskId } : agent ? { kind: "agent", id: agent } : board ? { kind: "board", id: board } : null);
   };
+  // Main au survol d'un ordinateur, d'un personnage ou d'un tableau.
+  let lastHover = 0;
+  const onMove = (e: PointerEvent) => {
+    if (preview || e.pointerType !== "mouse" || performance.now() - lastHover < 80) return;
+    lastHover = performance.now();
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects([...[...people.values()].filter((x) => x.root.visible).flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh), ...deskPicks], false)[0]?.object;
+    renderer.domElement.style.cursor = hit && (hit.userData.desk || hit.userData.agent || hit.userData.board) ? "pointer" : "";
+  };
+  renderer.domElement.addEventListener("pointermove", onMove);
   renderer.domElement.addEventListener("pointerdown", onDown);
   renderer.domElement.addEventListener("pointerup", onUp);
 
@@ -2072,6 +2091,7 @@ export function createOffice(
       io.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
       controls.dispose();
       scene.traverse((o) => {
         const m = o as THREE.Mesh;

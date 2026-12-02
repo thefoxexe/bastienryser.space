@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
+import { AgentScreen } from "./screens";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -96,6 +97,8 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   const [chat, setChat] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  // Ordinateur ouvert : l'application de l'agent, avec ses vraies données.
+  const [screenOf, setScreenOf] = useState<string | null>(null);
   // Plein écran : vrai plein écran du navigateur, ou à défaut (iPhone) la scène étendue à toute la fenêtre.
   const stage = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
@@ -167,7 +170,10 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         engine.current = mounted;
         mounted.onLabels(setLabels);
         mounted.onPick((pick: Pick) => {
-          if (pick?.kind === "board") {
+          if (pick?.kind === "desk") {
+            setPicked(null);
+            setScreenOf(pick.id);
+          } else if (pick?.kind === "board") {
             setPicked(null);
             setFocused(pick.id);
             mounted?.focus(pick.id);
@@ -238,7 +244,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           <div>
             <h2 className="text-[17px] font-semibold">Le bureau</h2>
             <p className="text-[12px] text-muted">
-              {teamLine(state.agents, "Calme pour le moment")} · en direct · clique sur un écran pour zoomer
+              {teamLine(state.agents, "Calme pour le moment")} · en direct · clique sur un ordinateur pour voir son travail
             </p>
           </div>
           <Link href="/equipe" className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
@@ -277,6 +283,14 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           >
             <ArrowLeft className="size-3.5" /> {BOARD_NAMES[focused] ?? "Tableau"} · retour au bureau
           </button>
+        ) : null}
+
+        {screenOf && byId.get(screenOf as Agent["id"]) ? (
+          <AgentScreen
+            who={{ id: screenOf, name: byId.get(screenOf as Agent["id"])!.name, color: byId.get(screenOf as Agent["id"])!.color }}
+            prospectionHref={byId.get(screenOf as Agent["id"])!.href}
+            onClose={() => setScreenOf(null)}
+          />
         ) : null}
 
         {state.nextSendAt && !focused ? <NextMail at={state.nextSendAt} name={byId.get("commercial")?.name ?? "Salma"} /> : null}
