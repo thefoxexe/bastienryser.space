@@ -9,6 +9,8 @@ import { countdown, useNow } from "@/components/countdown";
 /** Ce que montre l'ordinateur d'un agent : une petite application alimentée par ses vraies données. */
 
 type Who = { id: string; name: string; color: string };
+/** L'outil interne de l'entreprise : son nom, sa couleur et son logo (version claire pour la barre sombre). */
+export type ScreenBrand = { name: string; color: string; wordmarkUrl?: string | null };
 type P = { name: string; email: string | null } | null;
 
 const APP: Record<string, string> = {
@@ -82,7 +84,8 @@ function useFresh(ids: string[]) {
   return fresh;
 }
 
-export function AgentScreen({ who, onClose, prospectionHref }: { who: Who; onClose: () => void; prospectionHref: string | null }) {
+export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who; onClose: () => void; prospectionHref: string | null; brand: ScreenBrand }) {
+  const now = useNow();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -91,29 +94,44 @@ export function AgentScreen({ who, onClose, prospectionHref }: { who: Who; onClo
   return (
     <div className="absolute inset-0 z-40 grid place-items-center bg-black/35 p-3 backdrop-blur-[2px] sm:p-6" onClick={onClose}>
       {/* Le moniteur : cadre noir, barre de l'application, contenu en direct */}
-      <div className="flex h-full max-h-[620px] w-full max-w-[880px] flex-col rounded-[18px] bg-[#111214] p-2 shadow-[0_24px_80px_rgb(0_0_0/0.45)]" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="flex h-full max-h-[640px] w-full max-w-[900px] flex-col rounded-[18px] bg-[#111214] p-2 shadow-[0_24px_80px_rgb(0_0_0/0.45)]"
+        style={{ "--brand": brand.color || "#e8542a" } as React.CSSProperties}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-surface text-text">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="size-2.5 shrink-0 rounded-full" style={{ background: who.color }} />
+          {/* Barre de l'outil interne : logo de l'entreprise, application, heure */}
+          <div className="flex items-center justify-between gap-2 bg-[#15161a] px-3 py-2 text-white">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {brand.wordmarkUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={brand.wordmarkUrl} alt={brand.name} className="h-4 w-auto shrink-0" />
+              ) : (
+                <span className="shrink-0 text-[13px] font-bold tracking-[0.18em]">{brand.name.toUpperCase()}</span>
+              )}
+              <span className="h-4 w-px shrink-0 bg-white/15" />
               <span className="truncate text-[13px] font-semibold">
-                {APP[who.id] ?? "Écran"} <span className="font-normal text-muted">· poste de {who.name}</span>
+                {APP[who.id] ?? "Écran"} <span className="font-normal text-white/55">· {who.name}</span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-fill px-2 py-0.5 text-[10px] font-medium text-muted">
+              <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/70 sm:inline-flex">
                 <span className="size-1.5 animate-pulse rounded-full bg-[var(--green)]" /> en direct
               </span>
             </div>
             <div className="flex items-center gap-1">
+              <span className="tabular hidden pr-1 text-[11px] text-white/55 sm:block">
+                {new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(now)}
+              </span>
               {prospectionHref && who.id !== "community" && !who.id.startsWith("conseil") ? (
-                <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-muted hover:bg-fill hover:text-text sm:inline-flex">
+                <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-white/70 hover:bg-white/10 hover:text-white sm:inline-flex">
                   Ouvrir <ArrowUpRight className="size-3" />
                 </Link>
               ) : null}
-              <button type="button" onClick={onClose} className="grid size-7 place-items-center rounded-full text-muted hover:bg-fill hover:text-text" aria-label="Fermer l'écran">
+              <button type="button" onClick={onClose} className="grid size-7 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Fermer l'écran">
                 <X className="size-4" />
               </button>
             </div>
           </div>
+          <div className="h-[3px] shrink-0 bg-[var(--brand)]" />
           <div className="min-h-0 flex-1 overflow-hidden">
             {who.id === "chercheur" ? <MapsApp /> : null}
             {who.id === "analyste" ? <ReaderApp /> : null}
@@ -123,7 +141,14 @@ export function AgentScreen({ who, onClose, prospectionHref }: { who: Who; onClo
             {who.id === "conseil_web" || who.id === "conseil_business" ? <NotesApp agent={who.id} name={who.name} /> : null}
           </div>
         </div>
-        <div className="mx-auto mt-1.5 h-1 w-16 rounded-full bg-white/10" />
+        <div className="mt-1.5 flex justify-center">
+          {brand.wordmarkUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={brand.wordmarkUrl} alt="" className="h-2.5 w-auto opacity-35" />
+          ) : (
+            <span className="h-1 w-16 rounded-full bg-white/10" />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -166,8 +191,8 @@ function MapsApp() {
     <div className="grid h-full grid-rows-[auto_1fr] sm:grid-cols-[minmax(0,320px)_1fr] sm:grid-rows-1">
       <div className="flex min-h-0 flex-col border-b border-border sm:border-b-0 sm:border-r">
         <div className="p-3">
-          <div className="flex items-center gap-2 rounded-full bg-fill px-3 py-2 text-[13px]">
-            <Search className="size-3.5 text-muted" />
+          <div className="flex items-center gap-2 rounded-full bg-fill px-3 py-2 text-[13px] ring-1 ring-[var(--brand)]/40">
+            <Search className="size-3.5 text-[var(--brand)]" />
             <span className="truncate">{current?.query ?? "Aucune recherche encore"}</span>
           </div>
           <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
@@ -212,8 +237,8 @@ function MapsApp() {
           const isNew = fresh.has(p.id);
           return (
             <span key={p.id} className="absolute -translate-x-1/2 -translate-y-full" style={{ left: `${pos.x}%`, top: `${pos.y}%` }} title={p.name}>
-              {isNew ? <span className="absolute left-1/2 top-[60%] size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-[#d93a2b]/40" /> : null}
-              <MapPin className="relative size-5 fill-[#d93a2b] text-[#8c1d13]" />
+              {isNew ? <span className="absolute left-1/2 top-[60%] size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-[var(--brand)] opacity-40" /> : null}
+              <MapPin className="relative size-5 fill-[var(--brand)] text-black/40" />
             </span>
           );
         })}
@@ -313,7 +338,7 @@ function OutboxApp({ name }: { name: string }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b border-border px-3 py-2.5">
-        <span className="grid size-8 place-items-center rounded-full bg-ink text-ink-text">
+        <span className="grid size-8 place-items-center rounded-full bg-[var(--brand)] text-white">
           <Send className="size-3.5" />
         </span>
         <div className="min-w-0 flex-1">
@@ -332,7 +357,7 @@ function OutboxApp({ name }: { name: string }) {
                 setFolder(f.id);
                 setOpen(null);
               }}
-              className={cn("flex items-center justify-between rounded-[8px] px-2 py-1.5 text-left text-[12px]", folder === f.id ? "bg-fill font-semibold" : "text-muted hover:bg-fill")}
+              className={cn("flex items-center justify-between rounded-[8px] px-2 py-1.5 text-left text-[12px]", folder === f.id ? "bg-[color-mix(in_srgb,var(--brand)_14%,transparent)] font-semibold text-[var(--brand)]" : "text-muted hover:bg-fill")}
             >
               {f.label} <span className="tabular text-[11px]">{f.n}</span>
             </button>

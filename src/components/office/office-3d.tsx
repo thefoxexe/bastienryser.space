@@ -289,6 +289,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           <AgentScreen
             who={{ id: screenOf, name: byId.get(screenOf as Agent["id"])!.name, color: byId.get(screenOf as Agent["id"])!.color }}
             prospectionHref={byId.get(screenOf as Agent["id"])!.href}
+            brand={{ name: brand.name, color: brand.color, wordmarkUrl: brand.wordmarkUrl ?? null }}
             onClose={() => setScreenOf(null)}
           />
         ) : null}

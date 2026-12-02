@@ -39,11 +39,12 @@ const DESKS: Record<string, { x: number; z: number }> = {
 };
 const COFFEE = { x: 8.6, z: -5.2 };
 // Apparence de chaque membre de l'équipe (peau, cheveux, et quelques détails).
-type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean };
+type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; cloth?: number; necklace?: boolean; tucked?: boolean };
 const LOOKS: Record<string, Look> = {
   chercheur: { skin: 0xf2d2b6, hair: 0x6b4423, female: true },
   analyste: { skin: 0xf0c9a5, hair: 0x3b2a1e },
-  commercial: { skin: 0xf6dcc4, hair: 0xe6c674, female: true, eyes: 0x3d7bd9 },
+  // D'après sa photo : peau claire, blond foncé tiré derrière les oreilles, pull noir, collier doré.
+  commercial: { skin: 0xf6d6c2, hair: 0xb8915c, female: true, eyes: 0x5b86b8, cloth: 0x18181a, necklace: true, tucked: true },
   courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
   community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
   conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
@@ -53,7 +54,7 @@ const LOOKS: Record<string, Look> = {
 const SOFA_SEATS: { pos: V2; yaw: number }[] = [
   { pos: { x: 7.35, z: 1.75 }, yaw: Math.PI },
   { pos: { x: 8.2, z: 1.75 }, yaw: Math.PI },
-  { pos: { x: 9.05, z: 1.75 }, yaw: Math.PI },
+  { pos: { x: 8.95, z: 1.75 }, yaw: Math.PI },
   { pos: { x: 9.35, z: -0.95 }, yaw: -Math.PI / 2 },
   { pos: { x: 9.35, z: -0.05 }, yaw: -Math.PI / 2 },
 ];
@@ -103,17 +104,71 @@ const visitOf = (id: string): V2 => {
   return { x: d.x + 1.05, z: d.z + 0.95 };
 };
 
+// Obstacles à contourner (bureaux de l'open space, grande table et ses chaises, table basse du salon).
+type Box = { x0: number; x1: number; z0: number; z1: number };
+const OBSTACLES: Box[] = [
+  ...Object.entries(DESKS)
+    .filter(([id]) => !id.startsWith("conseil"))
+    .map(([, d]) => ({ x0: d.x - 0.85, x1: d.x + 0.85, z0: d.z - 0.45, z1: d.z + 0.45 })),
+  { x0: TABLE.x - 1.85, x1: TABLE.x + 1.85, z0: TABLE.z - 1.85, z1: TABLE.z + 1.85 },
+  { x0: 7.5, x1: 8.9, z0: 0.35, z1: 1.05 },
+  { x0: 9.0, x1: 9.95, z0: -1.5, z1: 0.5 },
+];
+// Couloir entre le bureau du CEO et celui des conseillers (l'allée principale s'arrête à la vitre du CEO).
+const CORRIDOR_Z = -1.6;
+const CORRIDOR_X = -3.6;
+
+const blocking = (x: number, za: number, zb: number) => {
+  const lo = Math.min(za, zb);
+  const hi = Math.max(za, zb);
+  return OBSTACLES.find((o) => x > o.x0 && x < o.x1 && hi > o.z0 && lo < o.z1);
+};
+
+/** Du point de départ jusqu'à l'allée, sans traverser de meuble : on sort de table, on longe le bureau, puis on rejoint l'allée. */
+function lanePath(p: V2): V2[] {
+  const pts: V2[] = [];
+  let cur = { ...p };
+  const dx = cur.x - TABLE.x;
+  const dz = cur.z - TABLE.z;
+  if (Math.abs(dx) < 1.85 && Math.abs(dz) < 1.85) {
+    // À table : on recule hors du cercle des chaises, puis on contourne par le côté.
+    const r = Math.hypot(dx, dz) || 1;
+    cur = { x: TABLE.x + (dx / r) * 1.95, z: TABLE.z + (dz / r) * 1.95 };
+    pts.push(cur);
+    cur = { x: TABLE.x + (dx >= 0 ? 2.05 : -2.05), z: cur.z };
+    pts.push(cur);
+  }
+  for (let i = 0; i < 3; i++) {
+    const o = blocking(cur.x, cur.z, AISLE_Z);
+    if (!o) break;
+    // On longe l'obstacle par le côté le plus proche qui laisse le passage libre.
+    const sides = [o.x0 - 0.2, o.x1 + 0.2].filter((x) => x > -9.8 && x < 9.8).sort((a, b) => Math.abs(a - cur.x) - Math.abs(b - cur.x));
+    const free = sides.find((x) => !blocking(x, cur.z, AISLE_Z)) ?? sides[0];
+    cur = { x: free, z: cur.z };
+    pts.push(cur);
+  }
+  if (cur.x < CORRIDOR_X - 0.2) {
+    // À gauche, l'allée passe devant la vitre du CEO : on prend le couloir.
+    pts.push({ x: cur.x, z: CORRIDOR_Z }, { x: CORRIDOR_X, z: CORRIDOR_Z });
+    cur = { x: CORRIDOR_X, z: CORRIDOR_Z };
+  }
+  pts.push({ x: cur.x, z: AISLE_Z });
+  return pts;
+}
+
 function route(from: V2, to: V2): V2[] {
   const inCeo = (p: V2) => p.x < -4.1 && p.z < -2;
   const inAdv = (p: V2) => p.x < -4 && p.z > -1;
   const d = ADVISORS_ROOM.door;
+  const ceoOut = [{ x: CEO.door.x, z: -3.2 }, CEO.door, { x: CEO.door.x, z: CORRIDOR_Z }, { x: CORRIDOR_X, z: CORRIDOR_Z }, { x: CORRIDOR_X, z: AISLE_Z }];
+  const advOut = [{ x: d.x - 0.9, z: d.z }, d, { x: d.x + 0.5, z: d.z }, { x: d.x + 0.5, z: AISLE_Z }];
   const pts: V2[] = [];
-  if (inCeo(from)) pts.push({ x: CEO.door.x, z: -3.2 }, CEO.door, { x: CEO.door.x, z: AISLE_Z });
-  else if (inAdv(from)) pts.push({ x: d.x - 0.9, z: d.z }, d, { x: d.x + 0.5, z: d.z }, { x: d.x + 0.5, z: AISLE_Z });
-  else pts.push({ x: from.x, z: AISLE_Z });
-  if (inCeo(to)) pts.push({ x: CEO.door.x, z: AISLE_Z }, CEO.door, { x: CEO.door.x, z: -3.2 });
-  else if (inAdv(to)) pts.push({ x: d.x + 0.5, z: AISLE_Z }, { x: d.x + 0.5, z: d.z }, d, { x: d.x - 0.9, z: d.z });
-  else pts.push({ x: to.x, z: AISLE_Z });
+  if (inCeo(from)) pts.push(...ceoOut);
+  else if (inAdv(from)) pts.push(...advOut);
+  else pts.push(...lanePath(from));
+  if (inCeo(to)) pts.push(...[...ceoOut].reverse());
+  else if (inAdv(to)) pts.push(...[...advOut].reverse());
+  else pts.push(...lanePath(to).reverse());
   pts.push(to);
   return pts;
 }
@@ -185,7 +240,7 @@ class Person {
     skin: number,
     hair: number,
     seat: V2,
-    opts: { suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
+    opts: { tucked?: boolean; necklace?: boolean; suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
   ) {
     this.pos = { ...seat };
     const mat = (c: number, r = 0.75) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
@@ -269,7 +324,7 @@ class Person {
       long.position.set(0, -0.02, -0.1);
       long.castShadow = true;
       this.head.add(long);
-      for (const side of [-1, 1]) {
+      for (const side of opts.tucked ? [] : [-1, 1]) {
         const lock = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.3, 0.1, 2, 0.03), hairM);
         lock.position.set(side * 0.16, 0.0, 0.02);
         this.head.add(lock);
@@ -279,6 +334,17 @@ class Person {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(opts.eyes ? 0.022 : 0.018, 10, 8), mat(opts.eyes ?? 0x1a1a1a, 0.3));
       eye.position.set(side * 0.06, 0.12, 0.155);
       this.head.add(eye);
+    }
+    if (opts.necklace) {
+      // Fine chaîne dorée et petit médaillon sur le pull.
+      const gold = new THREE.MeshStandardMaterial({ color: 0xd8b25a, roughness: 0.25, metalness: 0.9 });
+      const chain = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.006, 6, 24, Math.PI), gold);
+      chain.rotation.set(Math.PI / 2 + 0.35, 0, Math.PI);
+      chain.position.set(0, 0.5, 0.1);
+      const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.006, 14), gold);
+      medal.rotation.x = Math.PI / 2;
+      medal.position.set(0, 0.41, 0.145);
+      this.torso.add(chain, medal);
     }
     if (opts.fringe) {
       // Frange en bataille qui tombe sur le front.
@@ -847,6 +913,45 @@ function boardTexture(data: BoardData, accent: string) {
 }
 
 /** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
+/** Fond d'écran des ordinateurs : l'outil interne de l'entreprise, à ses couleurs et avec son logo. */
+function screenWallpaper(brand: Brand, wordmark: HTMLImageElement | null) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 292;
+  const x = c.getContext("2d")!;
+  const bg = x.createLinearGradient(0, 0, 0, 292);
+  bg.addColorStop(0, "#15161a");
+  bg.addColorStop(1, "#0d0e10");
+  x.fillStyle = bg;
+  x.fillRect(0, 0, 512, 292);
+  const glow = x.createRadialGradient(256, 150, 10, 256, 150, 260);
+  glow.addColorStop(0, `${brand.color || "#e8542a"}66`);
+  glow.addColorStop(1, "transparent");
+  x.fillStyle = glow;
+  x.fillRect(0, 0, 512, 292);
+  if (wordmark) {
+    const w = 300;
+    const h = w / (wordmark.width / wordmark.height || 5);
+    x.drawImage(wordmark, (512 - w) / 2, 140 - h / 2, w, h);
+  } else {
+    x.fillStyle = "#f4f1ea";
+    x.font = "600 64px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.fillText(brand.name.toUpperCase(), 256, 140);
+  }
+  // Barre d'application en bas, comme un vrai poste de travail.
+  x.fillStyle = "rgba(255,255,255,0.08)";
+  x.fillRect(0, 262, 512, 30);
+  x.fillStyle = brand.color || "#e8542a";
+  x.fillRect(16, 272, 10, 10);
+  x.fillStyle = "rgba(255,255,255,0.5)";
+  x.fillRect(34, 274, 60, 6);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function brandTexture(brand: Brand, logo: HTMLImageElement | null, wordmark: HTMLImageElement | null = null) {
   const c = document.createElement("canvas");
   c.width = 1024;
@@ -1154,6 +1259,16 @@ export function createOffice(
   const brandGlow = new THREE.PointLight(new THREE.Color(init.brand.color || "#ffffff"), 1.4, 5, 2);
   brandGlow.position.set(-7.05, 2.2, -6.3);
   scene.add(brandGlow);
+  // Fond d'écran des ordinateurs aux couleurs de l'entreprise (logo ajouté dès qu'il est chargé).
+  let wallTex = screenWallpaper(init.brand, null);
+  const applyWall = () => {
+    for (const m of deskScreens.values()) {
+      m.color.setHex(0x000000);
+      m.map = wallTex;
+      m.emissiveMap = wallTex;
+      m.needsUpdate = true;
+    }
+  };
   if (init.brand.wordmarkUrl) {
     const img = new Image();
     img.onload = () => {
@@ -1161,6 +1276,9 @@ export function createOffice(
       brandTex = brandTexture(init.brand, null, img);
       brandMat.map = brandTex;
       brandMat.needsUpdate = true;
+      wallTex.dispose();
+      wallTex = screenWallpaper(init.brand, img);
+      applyWall();
     };
     img.src = init.brand.wordmarkUrl;
   } else if (init.brand.logoUrl) {
@@ -1227,6 +1345,7 @@ export function createOffice(
     world.add(ch);
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
+  applyWall();
   // Table de réunion, café, coin détente, tableau blanc
   const table = new THREE.Mesh(new THREE.CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS, 0.06, 48), new THREE.MeshStandardMaterial({ color: p.deskTop, roughness: 0.4 }));
   table.position.set(TABLE.x, 0.74, TABLE.z);
@@ -1480,7 +1599,7 @@ export function createOffice(
       let fresh = false;
       if (!person) {
         const look = LOOKS[a.id];
-        person = new Person(a.id, new THREE.Color(a.color).getHex(), look?.skin ?? SKINS[(i + 1) % SKINS.length], look?.hair ?? HAIRS[(i + 2) % HAIRS.length], seatOf(a.id), look ?? {});
+        person = new Person(a.id, look?.cloth ?? new THREE.Color(a.color).getHex(), look?.skin ?? SKINS[(i + 1) % SKINS.length], look?.hair ?? HAIRS[(i + 2) % HAIRS.length], seatOf(a.id), look ?? {});
         person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
         person.lunchSeat = i % LUNCH_SEATS.length;
         scene.add(person.root);
@@ -1493,8 +1612,9 @@ export function createOffice(
       if (scr) {
         const on = presence === "present" && (a.status === "working" || a.status === "alert");
         // Absent : écran en veille (noir). À table : écran de veille sombre.
-        scr.emissive.setHex(presence === "away" ? 0x000000 : presence === "lunch" ? 0x14202c : a.status === "alert" ? 0xff4d4d : on ? 0x58e08f : a.status === "off" ? 0x000000 : 0x3a5f88);
-        scr.emissiveIntensity = presence !== "present" ? 0.25 : on ? 1.5 : 0.6;
+        // Fond d'écran de l'entreprise : lumineux quand il travaille, tamisé sinon, éteint quand il n'est pas là.
+        scr.emissive.setHex(presence === "away" || a.status === "off" ? 0x000000 : a.status === "alert" ? 0xff8080 : 0xffffff);
+        scr.emissiveIntensity = presence === "lunch" ? 0.18 : on ? 1.15 : 0.55;
       }
     });
   }
