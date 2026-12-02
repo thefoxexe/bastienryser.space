@@ -11,7 +11,10 @@ async function claudeJson<T>(system: string, user: string, schema: Record<string
     body: JSON.stringify({
       model: MODEL,
       max_tokens: maxTokens,
-      system,
+      // Économies : pas de réflexion (rédiger 2 e-mails ou trier une réponse n'en a pas besoin, et elle est facturée),
+      // et les consignes + la fiche produit, identiques d'un appel à l'autre, sont mises en cache (lues ~10× moins cher).
+      thinking: { type: "between_tools" },
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       output_config: { effort: "low", format: { type: "json_schema", schema } },
       messages: [{ role: "user", content: user }],
     }),
@@ -136,6 +139,13 @@ const REPLY_SCHEMA = {
     suggestion: { type: "string", description: "Proposition de réponse courte, dans la langue du message reçu (vide pour stop et auto_reply)." },
   },
 };
+
+/** Réponse automatique évidente (absence, accusé de réception) : reconnue sans IA. */
+export function obviousAutoReply(subject: string, text: string) {
+  // Objet typique des messageries (« Réponse automatique », « Absence du bureau », « Out of office »…) : sans ambiguïté.
+  if (/(réponse automatique|r[ée]ponse auto|absence du bureau|absent du bureau|out of office|automatic reply|auto-?reply|abwesenheit|accusé de réception)/i.test(subject)) return true;
+  return /(ceci est une réponse automatique|this is an automatic reply|réponse générée automatiquement)/i.test(text.slice(0, 400));
+}
 
 export async function classifyReply(input: { sent: string; reply: string; pitch: string }) {
   const system = [

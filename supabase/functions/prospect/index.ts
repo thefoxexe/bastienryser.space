@@ -9,7 +9,7 @@
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
 import { SUPABASE_URL } from "../_shared/env.ts";
-import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
+import { classifyReply, draftSequence, obviousAutoReply } from "../_shared/prospect-ai.ts";
 import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
 import { defaultSearches } from "../_shared/prospect-searches.ts";
 import { addWorkMinutes, DEFAULT_SCHEDULE, nextWorkStart, onDuty, type Schedule, workdaysLeftInMonth, workdayProgress } from "../_shared/schedule.ts";
@@ -248,7 +248,9 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
 
     let verdict: Awaited<ReturnType<typeof classifyReply>>;
     try {
-      verdict = await classifyReply({ sent: sent.body, reply: m.text, pitch: `${s.pitch}\n\n${s.knowledge}` });
+      verdict = obviousAutoReply(m.subject, m.text)
+        ? { label: "auto_reply", resume: "Réponse automatique (absence ou accusé de réception).", suggestion: "" }
+        : await classifyReply({ sent: sent.body, reply: m.text, pitch: `${s.pitch}\n\n${s.knowledge}` });
     } catch {
       verdict = { label: "other", resume: "Réponse reçue (classement impossible).", suggestion: "" };
     }
@@ -629,7 +631,8 @@ async function readSites(db: SupabaseClient, s: Settings, customers: string[], d
 /** Commercial (IA) : rédige seulement ce qu'il faut pour les envois à venir (réserve = 2 jours d'envoi). */
 async function writeSequences(db: SupabaseClient, s: Settings, deadline: number, max: number) {
   const { count: pool } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["to_review", "approved"]);
-  const need = Math.min(max, s.daily_limit * 2 - (pool ?? 0));
+  // Réserve d'une journée d'envois : on ne rédige (et on ne paie) que ce qui partira bientôt.
+  const need = Math.min(max, s.daily_limit - (pool ?? 0));
   if (need <= 0) return 0;
   const { data: list } = await db
     .from("prospects")
@@ -929,6 +932,12 @@ Deno.serve(async (req) => {
         message_id: messageId || null,
       });
       return json({ ok: true });
+    }
+
+    if (action === "ai_check") {
+      // Vérifie que l'appel à Claude passe avec les réglages d'économie (un tri de réponse minuscule).
+      const v = await classifyReply({ sent: "Bonjour, découvrez notre logiciel.", reply: "Merci, pas pour le moment.", pitch: "Logiciel de gestion." });
+      return json({ ok: true, verdict: v });
     }
 
     if (action === "send_next") {
