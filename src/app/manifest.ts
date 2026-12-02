@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "Bastien's Space",
     description: "Posts, chiffres et sites de tes business, au même endroit.",
     id: "/",
-    start_url: "/demarrage",
+    start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "portrait",

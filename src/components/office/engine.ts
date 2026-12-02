@@ -513,9 +513,10 @@ class Person {
       this.body.rotation.set(-Math.PI / 2, 0, 0);
       this.body.position.set(0, 0.6, 0.9);
       this.head.rotation.set(0, 0.35, 0);
-      al.shoulder.rotation.set(0, 0, 0.15);
-      ar.shoulder.rotation.set(-0.6, 0, -0.2);
-      ar.elbow.rotation.set(-1.2, 0, 0);
+      // Bras posés le long du corps, une main sur le ventre.
+      al.shoulder.rotation.set(0, 0, 0.12);
+      ar.shoulder.rotation.set(0.1, 0, -0.35);
+      ar.elbow.rotation.set(-0.9, 0, 0);
       this.hips.position.y = 0.92;
       this.torso.rotation.x = 0;
       this.torso.scale.set(1, 1 + Math.sin(t * 0.9) * 0.02, 1);
@@ -2245,8 +2246,7 @@ export function createOffice(
     return minute >= 18 * 60 + 30 || minute < 8 * 60;
   };
   function ceoRoutine(now: number) {
-    if (preview) return;
-    if (ceo.mode === "sleep" && now - lastSnore > 7) {
+    if (ceo.mode === "sleep" && !preview && now - lastSnore > 7) {
       lastSnore = now;
       chatCb?.("ceo", "Zzz…");
       window.setTimeout(() => chatCb?.("ceo", null), 3000);
@@ -2255,7 +2255,8 @@ export function createOffice(
     lastCeoCheck = now;
     const night = ceoNight();
     // Page ouverte la nuit : il dort déjà, pas besoin de le voir traverser le bureau.
-    const instant = lastCeoCheck === 0 || firstCeoCheck;
+    // Aperçu de l'accueil : pas de trajet, on montre directement où il est (à son bureau ou endormi sur le canapé).
+    const instant = lastCeoCheck === 0 || firstCeoCheck || preview;
     firstCeoCheck = false;
     const screen = deskScreens.get("ceo");
     if (screen) screen.emissiveIntensity = night ? 0 : 0.9;
@@ -2277,9 +2278,10 @@ export function createOffice(
     } else if (!night && ceo.mode === "sleep") {
       blanket.visible = false;
       chatCb?.("ceo", null);
-      if (reduced) {
+      if (reduced || preview) {
         ceo.pos = { ...CEO.seat };
         ceo.mode = "sit";
+        ceo.yaw = 0;
         return;
       }
       ceo.path = [...toSofa].reverse().slice(1).concat([CEO.seat]);

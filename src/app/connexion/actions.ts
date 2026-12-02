@@ -35,7 +35,7 @@ async function signInWithPassword(formData: FormData): Promise<LoginState> {
     return { step: "totp" };
   }
 
-  redirect("/demarrage");
+  redirect("/");
 }
 
 async function verifyTotp(formData: FormData): Promise<LoginState> {
@@ -56,7 +56,7 @@ async function verifyTotp(formData: FormData): Promise<LoginState> {
     return { step: "totp", error: "Code incorrect ou expiré." };
   }
 
-  redirect("/demarrage");
+  redirect("/");
 }
 
 async function cancel(): Promise<LoginState> {

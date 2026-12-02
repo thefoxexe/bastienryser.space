@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
-import { presenceOf, type Schedule } from "@/lib/schedule";
+import { presenceOf, zurichClock, type Schedule } from "@/lib/schedule";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -46,6 +46,9 @@ function teamLine(agents: Agent[], fallback: string) {
   if (working) return `${working} agent${working > 1 ? "s" : ""} au travail`;
   if (agents.some((a) => a.presence === "present")) return fallback;
   if (agents.some((a) => a.presence === "lunch")) return "Pause de midi : l'équipe mange";
+  const { minute } = zurichClock();
+  // Le CEO reste jusqu'à 18 h 30, puis dort sur le canapé de son bureau.
+  if (minute >= 18 * 60 + 30 || minute < 8 * 60) return "Bureau fermé : Bastien dort au bureau";
   return "Bureau fermé : l'équipe n'est pas là";
 }
 
