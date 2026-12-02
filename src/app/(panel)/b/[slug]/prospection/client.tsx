@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ExternalLink, Loader2, Mail, Phone, Play, Plus, Send, Star, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, Mail, Phone, Play, Plus, Send, Star, Trash2, X, Sparkles } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { Prospect, ProspectMessage, ProspectSearch, ProspectSettings } from "@/lib/prospects";
@@ -17,6 +17,7 @@ import {
   runAgents,
   saveSettings,
   sendReply,
+  redraftWithAI,
   toggleSearch,
 } from "./actions";
 
@@ -43,6 +44,19 @@ export function ReviewCard({ prospect, messages, slug, followupDays }: { prospec
       setDone("approved");
       router.refresh();
     });
+  // Réécriture avec réflexion : seulement quand tu le demandes (un appel un peu plus cher que d'habitude).
+  const [rewriting, setRewriting] = useState(false);
+  const rewrite = async () => {
+    setError(null);
+    setRewriting(true);
+    const res = await redraftWithAI({ prospectId: prospect.id, slug }).catch(() => ({ error: "Panel mis à jour : recharge la page." }));
+    setRewriting(false);
+    if ("error" in res && res.error) return setError(res.error);
+    if ("emails" in res && res.emails) {
+      const emails = res.emails;
+      setDrafts((prev) => prev.map((x, i) => (emails[i] ? { ...x, subject: emails[i].subject, body: emails[i].body } : x)));
+    }
+  };
   const skip = () =>
     start(async () => {
       await markProspect({ prospectId: prospect.id, slug, status: "skipped" });
@@ -135,7 +149,10 @@ export function ReviewCard({ prospect, messages, slug, followupDays }: { prospec
         <Button type="button" onClick={approve} disabled={pending}>
           {pending ? <Loader2 className="animate-spin" /> : <Send />} Valider la séquence
         </Button>
-        <Button type="button" variant="ghost" onClick={skip} disabled={pending}>
+        <Button type="button" variant="secondary" onClick={rewrite} disabled={pending || rewriting} title="Salma réfléchit avant de réécrire : plus soigné, un peu plus cher">
+          {rewriting ? <Loader2 className="animate-spin" /> : <Sparkles />} {rewriting ? "Réécriture…" : "Réécrire avec réflexion"}
+        </Button>
+        <Button type="button" variant="ghost" onClick={skip} disabled={pending || rewriting}>
           <X /> Écarter
         </Button>
       </div>

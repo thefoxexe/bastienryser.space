@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
 import { SUPABASE_URL } from "../_shared/env.ts";
 import { classifyReply, draftSequence, obviousAutoReply } from "../_shared/prospect-ai.ts";
-import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
+import { domainOf, PlacesError, placesTest, readSite, searchPlaces, tooLarge } from "../_shared/prospect-find.ts";
 import { defaultSearches } from "../_shared/prospect-searches.ts";
 import { addWorkMinutes, DEFAULT_SCHEDULE, nextWorkStart, onDuty, type Schedule, workdaysLeftInMonth, workdayProgress } from "../_shared/schedule.ts";
 import { fetchReplies, htmlEmail, htmlToText, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
@@ -600,7 +600,7 @@ async function readSites(db: SupabaseClient, s: Settings, customers: string[], d
   if (!manual && (ready ?? 0) >= s.daily_limit * 3) max = 1;
   const { data: list } = await db
     .from("prospects")
-    .select("id, name, website, domain")
+    .select("id, name, website, domain, reviews")
     .eq("business_id", s.business_id)
     .eq("status", "new")
     .order("created_at")
@@ -623,6 +623,13 @@ async function readSites(db: SupabaseClient, s: Settings, customers: string[], d
       }
       if (await suppressed(db, s.business_id, site.email, p.domain)) {
         await db.from("prospects").update({ email: site.email, status: "unsubscribed", updated_at: now }).eq("id", p.id);
+        continue;
+      }
+      // Trop grande pour Cantia (effectif, succursales, groupe) : écartée sans appel à l'IA.
+      const big = tooLarge({ name: p.name, reviews: p.reviews, siteText: site.text });
+      if (big) {
+        await db.from("prospects").update({ email: site.email, site_text: site.text, status: "not_relevant", error: `Trop grande : ${big}`, updated_at: now }).eq("id", p.id);
+        await log(db, "analyste", s.business_id, `${p.name} écartée : trop grande (${big}).`);
         continue;
       }
       await db.from("prospects").update({ email: site.email, site_text: site.text, status: "qualified", updated_at: now }).eq("id", p.id);
@@ -658,6 +665,11 @@ async function writeSequences(db: SupabaseClient, s: Settings, deadline: number,
   const salmaThinks = await thinks(db, "commercial");
   for (const p of list ?? []) {
     if (Date.now() > deadline) break;
+    const big = tooLarge({ name: p.name, reviews: p.reviews, siteText: p.site_text });
+    if (big) {
+      await db.from("prospects").update({ status: "not_relevant", error: `Trop grande : ${big}`, updated_at: new Date().toISOString() }).eq("id", p.id);
+      continue;
+    }
     try {
       const draft = await draftSequence({
         think: salmaThinks,
@@ -942,6 +954,51 @@ Deno.serve(async (req) => {
         message_id: messageId || null,
       });
       return json({ ok: true });
+    }
+
+    if (admin && action === "redraft") {
+      // Réécriture d'une séquence avec réflexion, à la demande (bouton sur la carte « À valider »).
+      const prospectId = String(body.prospect_id ?? "");
+      const { data: p } = await db.from("prospects").select("id, business_id, name, category, city, website, rating, reviews, language, site_text").eq("id", prospectId).maybeSingle();
+      if (!p) return json({ ok: false, error: "Entreprise introuvable." });
+      const { data: s } = await db.from("prospect_settings").select("*").eq("business_id", p.business_id).single<Settings>();
+      if (!s) return json({ ok: false, error: "Réglages introuvables." });
+      const { data: msgs } = await db.from("prospect_messages").select("id, step").eq("prospect_id", p.id).eq("direction", "out").in("status", ["draft", "approved"]).order("step");
+      const { data: biz } = await db.from("businesses").select("websites").eq("id", p.business_id).maybeSingle();
+      const raw = ((biz?.websites as string[] | null) ?? [])[0] ?? null;
+      const draft = await draftSequence({
+        think: true,
+        language: p.language as Lang,
+        pitch: s.pitch,
+        knowledge: s.knowledge,
+        signature: s.signature,
+        senderName: s.mail_from_name || "",
+        ourSite: raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : null,
+        demoUrl: s.demo_url,
+        followups: Math.max(0, (msgs ?? []).length - 1) || Math.min(2, s.followup_days.length),
+        company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
+        siteText: p.site_text ?? "",
+      });
+      for (const m of msgs ?? []) {
+        const e = draft.emails[m.step ?? 0];
+        if (e) await db.from("prospect_messages").update({ subject: e.subject, body: e.body }).eq("id", m.id);
+      }
+      await log(db, "commercial", s.business_id, `${p.name} : séquence réécrite avec réflexion, à ta demande.`);
+      return json({ ok: true, emails: draft.emails, ids: (msgs ?? []).map((m) => m.id) });
+    }
+
+    if (action === "filter_large") {
+      // Passe sur la réserve existante : écarte les entreprises trop grandes avant qu'un e-mail parte.
+      const { data: rows } = await db.from("prospects").select("id, business_id, name, reviews, site_text, status").in("status", ["new", "qualified", "to_review", "approved"]);
+      const removed: string[] = [];
+      for (const p of rows ?? []) {
+        const big = tooLarge({ name: p.name, reviews: p.reviews, siteText: p.site_text });
+        if (!big) continue;
+        await db.from("prospects").update({ status: "not_relevant", error: `Trop grande : ${big}`, updated_at: new Date().toISOString() }).eq("id", p.id);
+        await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", p.id).eq("direction", "out").in("status", ["draft", "approved"]);
+        removed.push(`${p.name} (${big})`);
+      }
+      return json({ ok: true, removed });
     }
 
     if (action === "ai_check") {

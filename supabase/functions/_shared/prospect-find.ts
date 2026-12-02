@@ -174,3 +174,23 @@ export async function readSite(website: string): Promise<SiteInfo> {
   }
   return { email: bestEmail([...new Set(emails)], domain), text: texts.join("\n---\n").slice(0, 8000), pages };
 }
+
+// Grands groupes du bâtiment et chaînes suisses : jamais une cible (Cantia vise les petites entreprises).
+const BIG_NAMES = /\b(implenia|losinger|marazzi|induni|karl steiner|steiner ag|hrs real estate|frutiger|batigroup|walo|marti ag|strabag|porr|eiffage|vinci|bouygues|colas|hornbach|jumbo|bauhaus|coop|migros|landi|ikea|sanitas troesch|richner|debrunner|würth|wurth|hilti|swisscom|post|cff|sbb)\b/i;
+
+/**
+ * Entreprise trop grande pour Cantia (petites PME et entreprises familiales, moins de ~50 personnes) :
+ * repérée sans IA par son nom, son nombre d'avis Google, ou ce que dit son site (effectif, succursales, groupe).
+ * Renvoie la raison, ou null.
+ */
+export function tooLarge(p: { name: string; reviews: number | null; siteText?: string | null }): string | null {
+  if (BIG_NAMES.test(p.name)) return "grand groupe ou chaîne";
+  if ((p.reviews ?? 0) >= 500) return `${p.reviews} avis Google (enseigne trop grande)`;
+  const text = (p.siteText ?? "").slice(0, 8000);
+  for (const m of text.matchAll(/(\d[\d'’ .]{0,6}\d|\d+)\s*(?:\+\s*)?(collaborat|employ|salari|personnes|mitarbeit|dipendent|professionnels)/gi)) {
+    const n = Number(m[1].replace(/[^\d]/g, ""));
+    if (n >= 60 && n < 1_000_000) return `${n} ${m[2].toLowerCase()}… sur son site`;
+  }
+  if (/(filiales|succursales dans|nos \d+ (agences|succursales|sites)|leader (suisse|européen|mondial)|groupe international|multinationale|coté en bourse|cotée en bourse|holding)/i.test(text)) return "groupe avec plusieurs sites";
+  return null;
+}

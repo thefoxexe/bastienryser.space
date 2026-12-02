@@ -231,3 +231,17 @@ export async function runAgents(input: { businessId: string; slug: string; step?
   if (!r) return { error: "Agents désactivés : active-les dans les réglages." };
   return { report: r };
 }
+
+/** Réécrit la séquence d'une entreprise avec réflexion (plus soigné, un appel un peu plus cher), à la demande. */
+export async function redraftWithAI(input: { prospectId: string; slug: string }) {
+  await requireAdmin();
+  if (!uuid.safeParse(input.prospectId).success) return { error: "Entreprise invalide." };
+  const res = await callEdgeFunction<EdgeResult & { emails?: { subject: string; body: string }[]; ids?: string[] }>(
+    "prospect",
+    { action: "redraft", prospect_id: input.prospectId },
+    120_000,
+  );
+  if (!res?.ok || !res.emails) return { error: edgeError(res, "Réécriture impossible.") };
+  refresh(input.slug);
+  return { emails: res.emails, ids: res.ids ?? [] };
+}

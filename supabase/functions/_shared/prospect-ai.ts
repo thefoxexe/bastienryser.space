@@ -46,7 +46,7 @@ const draftSchema = (followups: number) => ({
   additionalProperties: false,
   required: ["pertinent", "score", "resume", "angle", "emails"],
   properties: {
-    pertinent: { type: "boolean", description: "false si l'entreprise n'est clairement pas une cible (pas du bâtiment, grande entreprise, plateforme, commerce de détail…)." },
+    pertinent: { type: "boolean", description: "false si l'entreprise n'est clairement pas une cible : pas du bâtiment, plus de ~50 personnes, groupe, chaîne, franchise, plusieurs succursales, plateforme, commerce de détail, collectivité." },
     score: { type: "integer", description: "Pertinence de 0 à 100." },
     resume: { type: "string", description: "Ce que fait l'entreprise, en une phrase, d'après son site." },
     angle: { type: "string", description: "Le point précis de leur façon de travailler sur lequel le message s'appuie." },
@@ -104,6 +104,7 @@ export async function draftSequence(input: {
     "- Relance : se rattache au premier message sans le répéter, apporte un angle ou un bénéfice différent ; la dernière est polie et donne une porte de sortie.",
     "- Ne signe pas : aucun nom, aucun prénom, aucun nom d'entreprise ni adresse de site en bas. La signature de l'équipe et le lien de désinscription sont ajoutés automatiquement.",
     "- Formule d'appel neutre (« Bonjour, ») et termine par une formule de politesse courte seule (ex. « Belle journée, » ou « Bien à vous, »), sans rien après.",
+    "- Cible : uniquement des petites entreprises, souvent familiales (artisans, PME de 1 à 50 personnes environ). Une entreprise de plus de 50 personnes, un groupe, une chaîne, une franchise, une enseigne avec plusieurs succursales ou une collectivité n'est pas une cible.",
     "- Si l'entreprise n'est clairement pas une cible, mets pertinent à false (rédige quand même les messages).",
   ].join("\n");
   const c = input.company;
