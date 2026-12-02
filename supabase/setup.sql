@@ -1933,6 +1933,15 @@ revoke all on public.inbox_messages from anon;
 alter table public.prospect_settings add column if not exists inbox_checked_at timestamptz;
 
 -- ===========================================================================
+-- 20261025003900_emma_hours.sql
+-- ===========================================================================
+-- Emma (community manager) : comme les autres, en semaine de 8 h à 17 h 30 avec la pause de midi.
+-- Un post programmé en dehors de ces heures part à sa reprise.
+update public.agents
+set schedule = '{"days":[1,2,3,4,5],"start":"08:00","end":"17:30","pause":{"start":"12:00","end":"13:00"}}'::jsonb
+where id = 'community';
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1978,7 +1987,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025003500', 'advisors'),
   ('20261025003600', 'prospect_timer'),
   ('20261025003700', 'remove_advisors'),
-  ('20261025003800', 'inbox_messages')
+  ('20261025003800', 'inbox_messages'),
+  ('20261025003900', 'emma_hours')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

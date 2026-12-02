@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { zurichClock } from "@/lib/schedule";
 
 export type EngineAgent = {
   id: string;
@@ -18,7 +19,7 @@ export type BoardData = { id: string; title: string; kpis: { label: string; valu
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board" | "desk"; id: string; /** Personnage assis à son poste (son ordinateur peut s'ouvrir). */ atDesk?: boolean } | null;
 
-type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax" | "kiss";
+type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax" | "kiss" | "sleep";
 type V2 = { x: number; z: number };
 
 // ---------------------------------------------------------------------------
@@ -507,6 +508,21 @@ class Person {
       this.head.rotation.set(0, 0, 0);
     };
     reset();
+    // Allongé (le CEO dort dans son bureau) : tout le corps bascule à l'horizontale, sur le dos.
+    if (this.mode === "sleep") {
+      this.body.rotation.set(-Math.PI / 2, 0, 0);
+      this.body.position.set(0, 0.6, 0.9);
+      this.head.rotation.set(0, 0.35, 0);
+      al.shoulder.rotation.set(0, 0, 0.15);
+      ar.shoulder.rotation.set(-0.6, 0, -0.2);
+      ar.elbow.rotation.set(-1.2, 0, 0);
+      this.hips.position.y = 0.92;
+      this.torso.rotation.x = 0;
+      this.torso.scale.set(1, 1 + Math.sin(t * 0.9) * 0.02, 1);
+      return;
+    }
+    this.body.rotation.set(0, 0, 0);
+    this.body.position.set(0, 0, 0);
     if (this.mode === "walk" && this.tyrant) {
       // Pas militaire : jambes raides, buste droit, menton levé.
       const s = Math.sin(t * 7);
@@ -2205,6 +2221,64 @@ export function createOffice(
     ceoLine.forEach((_, j) => j >= i && moveInLine(j));
   }
 
+  // Le CEO : à son bureau jusqu'à 18 h 30, puis il dort dans son bureau, sur le canapé, jusqu'à 8 h.
+  const SOFA_BED = { x: -9.22, z: -3.6 };
+  const toSofa = [{ x: -8.75, z: -5.75 }, { x: -8.8, z: -4.2 }, SOFA_BED];
+  const blanket = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.07, 1.25, 2, 0.03), new THREE.MeshStandardMaterial({ color: 0x34465e, roughness: 0.95 }));
+  blanket.position.set(SOFA_BED.x, 0.76, SOFA_BED.z + 0.28);
+  blanket.visible = false;
+  scene.add(blanket);
+  let lastCeoCheck = 0;
+  let lastSnore = 0;
+  let firstCeoCheck = true;
+  const ceoNight = () => {
+    const { minute } = zurichClock();
+    return minute >= 18 * 60 + 30 || minute < 8 * 60;
+  };
+  function ceoRoutine(now: number) {
+    if (preview) return;
+    if (ceo.mode === "sleep" && now - lastSnore > 7) {
+      lastSnore = now;
+      chatCb?.("ceo", "Zzz…");
+      window.setTimeout(() => chatCb?.("ceo", null), 3000);
+    }
+    if (now - lastCeoCheck < 5) return;
+    lastCeoCheck = now;
+    const night = ceoNight();
+    // Page ouverte la nuit : il dort déjà, pas besoin de le voir traverser le bureau.
+    const instant = lastCeoCheck === 0 || firstCeoCheck;
+    firstCeoCheck = false;
+    const screen = deskScreens.get("ceo");
+    if (screen) screen.emissiveIntensity = night ? 0 : 0.9;
+    if (night && ceo.mode === "sit") {
+      const lieDown = () => {
+        ceo.mode = "sleep";
+        ceo.yaw = 0;
+        ceo.pos = { ...SOFA_BED };
+        ceo.lingerUntil = Number.POSITIVE_INFINITY;
+        blanket.visible = true;
+      };
+      if (reduced || instant) return lieDown();
+      ceo.path = [...toSofa];
+      ceo.after = "linger";
+      ceo.lingerUntil = Number.POSITIVE_INFINITY;
+      ceo.faceYaw = 0;
+      ceo.mode = "walk";
+      ceo.onArrive = lieDown;
+    } else if (!night && ceo.mode === "sleep") {
+      blanket.visible = false;
+      chatCb?.("ceo", null);
+      if (reduced) {
+        ceo.pos = { ...CEO.seat };
+        ceo.mode = "sit";
+        return;
+      }
+      ceo.path = [...toSofa].reverse().slice(1).concat([CEO.seat]);
+      ceo.after = "sit";
+      ceo.mode = "walk";
+    }
+  }
+
   // Interaction : survol et clic sur un personnage
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
@@ -2325,6 +2399,7 @@ export function createOffice(
 
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
+    ceoRoutine(t);
     deliver(t);
     animateHearts(t);
     for (const person of people.values()) {
