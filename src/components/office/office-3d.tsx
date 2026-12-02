@@ -194,9 +194,13 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         engine.current = mounted;
         mounted.onLabels(setLabels);
         mounted.onPick((pick: Pick) => {
-          if (pick?.kind === "desk") {
+          if (pick?.kind === "desk" || (pick?.kind === "agent" && pick.atDesk)) {
+            // Un ordinateur, ou quelqu'un assis devant le sien : on ouvre son poste.
             setPicked(null);
             setScreenOf(pick.id);
+          } else if (pick?.kind === "agent") {
+            // Debout, au café, à table… : rien à ouvrir.
+            setPicked(null);
           } else if (pick?.kind === "board") {
             setPicked(null);
             setFocused(pick.id);

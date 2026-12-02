@@ -16,7 +16,7 @@ export type ScreenData = { title?: string; allTimeLabel?: string; monthLabel?: s
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
 export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
-export type Pick = { kind: "agent" | "board" | "desk"; id: string } | null;
+export type Pick = { kind: "agent" | "board" | "desk"; id: string; /** Personnage assis à son poste (son ordinateur peut s'ouvrir). */ atDesk?: boolean } | null;
 
 type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax";
 type V2 = { x: number; z: number };
@@ -2110,7 +2110,10 @@ export function createOffice(
     const agent = hit?.userData.agent as string | undefined;
     const board = hit?.userData.board as string | undefined;
     const deskId = hit?.userData.desk as string | undefined;
-    pickCb?.(deskId ? { kind: "desk", id: deskId } : agent ? { kind: "agent", id: agent } : board ? { kind: "board", id: board } : null);
+    const who = agent ? people.get(agent) : null;
+    const spot = agent === "ceo" ? CEO.seat : agent && agent in DESKS ? seatOf(agent) : null;
+    const seated = !!who && !!spot && who.mode === "sit" && Math.hypot(who.pos.x - spot.x, who.pos.z - spot.z) < 0.3;
+    pickCb?.(deskId ? { kind: "desk", id: deskId } : agent ? { kind: "agent", id: agent, atDesk: seated } : board ? { kind: "board", id: board } : null);
   };
   // Main au survol d'un ordinateur, d'un personnage ou d'un tableau.
   let lastHover = 0;
