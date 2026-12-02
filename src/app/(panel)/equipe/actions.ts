@@ -3,11 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
-import { writeAdvice, type AdvisorId } from "@/lib/advisors";
-import { listBusinesses } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 
-const AGENTS = ["chercheur", "analyste", "commercial", "courrier", "community", "conseil_web", "conseil_business"] as const;
+const AGENTS = ["chercheur", "analyste", "commercial", "courrier", "community"] as const;
 
 /** Allume ou éteint un agent (les fonctions automatiques le lisent à chaque passage). */
 export async function setAgentEnabled(input: { id: string; enabled: boolean }) {
@@ -78,18 +76,5 @@ export async function setAgentSchedule(raw: z.infer<typeof scheduleSchema>) {
   if (error) return { error: "Enregistrement impossible." };
   revalidatePath("/equipe");
   revalidatePath("/", "layout");
-  return {};
-}
-
-/** Demande son avis à Prab ou Enzo, sur le business qui a la prospection (Cantia). */
-export async function askAdvisor(input: { id: string }) {
-  await requireAdmin();
-  if (input.id !== "conseil_web" && input.id !== "conseil_business") return { error: "Conseiller inconnu." };
-  const businesses = await listBusinesses();
-  const biz = businesses.find((b) => b.modules.includes("prospection")) ?? businesses[0];
-  if (!biz) return { error: "Aucun business." };
-  const res = await writeAdvice(input.id as AdvisorId, biz);
-  if ("error" in res) return { error: res.error };
-  revalidatePath("/equipe");
   return {};
 }

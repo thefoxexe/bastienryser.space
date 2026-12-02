@@ -8,7 +8,7 @@ import { backAt, DEFAULT_SCHEDULE, describeSchedule, onDuty, presenceOf, type Pr
  * Tous les chiffres viennent des tables du panel ; rien n'est simulé.
  */
 
-export type AgentId = "chercheur" | "analyste" | "commercial" | "courrier" | "community" | "conseil_web" | "conseil_business";
+export type AgentId = "chercheur" | "analyste" | "commercial" | "courrier" | "community";
 export type AgentStatus = "working" | "waiting" | "idle" | "alert" | "off";
 
 export type Agent = {
@@ -51,18 +51,6 @@ export const AGENT_META: Record<AgentId, { name: string; role: string; color: st
   commercial: { name: "Salma", role: "Commerciale", color: "#e0864f", job: "Rédige avec l'IA un e-mail personnalisé et une relance, puis les envoie en semaine entre 8 h et 17 h 30, à des heures variées." },
   courrier: { name: "Noah", role: "Courrier", color: "#3fb59a", job: "Lit les réponses, les classe (intéressé, plus tard, stop…), arrête les relances et te prévient sur ton téléphone." },
   community: { name: "Emma", role: "Community manager", color: "#d9669b", job: "Publie tes posts programmés sur tous les réseaux, à l'heure prévue." },
-  conseil_web: {
-    name: "Prab",
-    role: "Conseiller croissance",
-    color: "#c9a23c",
-    job: "Regarde ton site, Google, les visites et les réseaux, te dit si c'est bien et sur quoi pousser. Avis rédigé par l'IA, à la demande.",
-  },
-  conseil_business: {
-    name: "Enzo",
-    role: "Conseiller business",
-    color: "#4aa3c7",
-    job: "Regarde l'argent, les inscriptions, les essais, les résiliations et la prospection, te dit où ça fuit et quoi faire. Avis rédigé par l'IA, à la demande.",
-  },
 };
 
 const WORKING_MS = 15 * 60_000;
@@ -110,7 +98,6 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     recentLogs,
     found30,
     emails30,
-    notesRes,
   ] = await Promise.all([
     supabase.from("agents").select("id, enabled, name, schedule"),
     supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls, next_send_at").eq("enabled", true),
@@ -132,7 +119,6 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     supabase.from("agent_logs").select("agent, message, level, created_at").gte("created_at", since).order("created_at", { ascending: false }).limit(30),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since30)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since30).not("email", "is", null)),
-    supabase.from("advisor_notes").select("agent, verdict, content, created_at").order("created_at", { ascending: false }).limit(10),
   ]);
 
   const enabled = new Map((agentsRes.data ?? []).map((a) => [a.id as string, a.enabled as boolean]));
@@ -148,17 +134,6 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   const calls = settings.reduce((a, s) => a + (s.places_month === month.slice(0, 7) ? (s.places_calls ?? 0) : 0), 0);
   const callsToday = settings.reduce((a, s) => a + (s.places_day === month ? (s.places_day_calls ?? 0) : 0), 0);
   const [lea, marc, sofia, noah, emma] = logs;
-  const notes = (notesRes.data ?? []) as { agent: string; verdict: string; content: { titre?: string }; created_at: string }[];
-  const advisor = (id: "conseil_web" | "conseil_business") => {
-    const n = notes.find((x) => x.agent === id);
-    return {
-      status: (n && recent(n.created_at) ? "working" : "idle") as AgentStatus,
-      today: n ? `Dernier avis : ${n.content.titre ?? ""}` : "Pas encore d'avis : demande-le depuis la page Équipe",
-      lastAt: n?.created_at ?? null,
-      href: "/equipe",
-      handoff: "ceo" as const,
-    };
-  };
   const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
   const nextIso = settings.map((x) => x.next_send_at as string | null).filter(Boolean).sort()[0] ?? null;
@@ -236,8 +211,6 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
       href: "/",
       handoff: null,
     }),
-    agent("conseil_web", advisor("conseil_web")),
-    agent("conseil_business", advisor("conseil_business")),
   ];
 
   const events: OfficeEvent[] = ((recentLogs.data ?? []) as { agent: AgentId; message: string; created_at: string }[])

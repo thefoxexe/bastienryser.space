@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
+import { presenceOf, type Schedule } from "@/lib/schedule";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -36,7 +37,6 @@ function deliveryFor(agent: string, text: string): string | null {
   if (agent === "analyste") return /site lu/i.test(text) ? "commercial" : null;
   if (agent === "commercial") return /à valider|devenu client/i.test(text) ? "ceo" : null;
   if (agent === "courrier") return "ceo";
-  if (agent === "conseil_web" || agent === "conseil_business") return /avis rendu/i.test(text) ? "ceo" : null;
   return null;
 }
 
@@ -47,6 +47,26 @@ function teamLine(agents: Agent[], fallback: string) {
   if (agents.some((a) => a.presence === "present")) return fallback;
   if (agents.some((a) => a.presence === "lunch")) return "Pause de midi : l'équipe mange";
   return "Bureau fermé : l'équipe n'est pas là";
+}
+
+/**
+ * Collègues de bureau qui ne sont pas des agents (aucune IA, aucun crédit) : ils viennent aux heures de bureau,
+ * mangent à midi et travaillent à leur poste. Florian, lui, est géré à part par la scène.
+ */
+const STAFF: { id: string; name: string; color: string }[] = [
+  { id: "conseil_web", name: "Prab", color: "#c9a23c" },
+  { id: "conseil_business", name: "Enzo", color: "#4aa3c7" },
+];
+const STAFF_HOURS: Schedule = { days: [1, 2, 3, 4, 5], start: "08:00", end: "17:30", pause: { start: "12:00", end: "13:00" } };
+const STAFF_NAME: Record<string, string> = { florian: "Florian", ...Object.fromEntries(STAFF.map((s) => [s.id, s.name])) };
+
+/** Ce que la scène reçoit : les agents, plus les collègues (présents selon les heures de bureau). */
+function sceneAgents(agents: Agent[]) {
+  const presence = presenceOf(STAFF_HOURS);
+  return [
+    ...agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })),
+    ...STAFF.map((s) => ({ ...s, status: "working" as const, presence })),
+  ];
 }
 
 function isDark() {
@@ -157,7 +177,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         if (disposed || !host.current) return;
         try {
           mounted = createOffice(host.current, {
-            agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })),
+            agents: sceneAgents(initial.agents),
             screen: screenData(money, initial),
             dark: isDark(),
             boards,
@@ -209,7 +229,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         if (!res.ok) return;
         const next = (await res.json()) as OfficeState;
         const eng = engine.current;
-        eng?.setAgents(next.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })));
+        eng?.setAgents(sceneAgents(next.agents));
         eng?.setScreen(screenData(money, next));
         eng?.setBoards([prospectionBoard(next.stats)]);
         for (const a of next.agents) {
@@ -299,13 +319,13 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
           if (!l.visible || focused) return null;
-          const a = l.id === "ceo" || l.id === "florian" ? null : byId.get(l.id as Agent["id"]);
-          const tag = l.id === "florian" ? "Florian" : "Bastien · CEO";
+          const a = l.id === "ceo" || STAFF_NAME[l.id] ? null : byId.get(l.id as Agent["id"]);
+          const tag = STAFF_NAME[l.id] ?? "Bastien · CEO";
           const text = chat[l.id];
           return (
             <div
               key={l.id}
-              className={cn("pointer-events-none absolute z-10 flex -translate-x-1/2 flex-col items-center gap-1", a || l.id === "florian" ? "-translate-y-full" : "translate-y-[52px]")}
+              className={cn("pointer-events-none absolute z-10 flex -translate-x-1/2 flex-col items-center gap-1", a || STAFF_NAME[l.id] ? "-translate-y-full" : "translate-y-[52px]")}
               style={{ left: l.x, top: l.y }}
             >
               {text ? (
@@ -406,7 +426,7 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
       if (disposed || !host.current) return;
       try {
         mounted = createOffice(host.current, {
-          agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })),
+          agents: sceneAgents(initial.agents),
           screen: screenData(money, initial),
           dark: isDark(),
           boards,

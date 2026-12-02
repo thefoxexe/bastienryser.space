@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-const AGENTS = ["ceo", "chercheur", "analyste", "commercial", "courrier", "community", "conseil_web", "conseil_business"] as const;
+const AGENTS = ["ceo", "chercheur", "analyste", "commercial", "courrier", "community"] as const;
 type AgentId = (typeof AGENTS)[number];
 
 /** Ce qu'affiche l'ordinateur d'un agent dans le bureau 3D : ses vraies données, relues toutes les quelques secondes. */
@@ -42,7 +42,6 @@ export async function GET(req: Request) {
             (l) =>
               l.level === "error" ||
               l.agent === "courrier" ||
-              l.agent.startsWith("conseil") ||
               (l.agent === "commercial" && /valider|client/i.test(l.message)),
           )
           .slice(0, 40),
@@ -124,6 +123,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ scheduled: scheduled.data ?? [], published: published.data ?? [], names }, { headers });
   }
 
-  const { data } = await db.from("advisor_notes").select("verdict, content, created_at").eq("agent", agent).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  return NextResponse.json({ note: data ?? null }, { headers });
+  return NextResponse.json({ error: "agent inconnu" }, { status: 400 });
 }

@@ -1899,6 +1899,15 @@ revoke execute on function public.prospect_send_due() from public, anon, authent
 select cron.schedule('prospect-send', '20 seconds', $$ select public.prospect_send_due() $$);
 
 -- ===========================================================================
+-- 20261025003700_remove_advisors.sql
+-- ===========================================================================
+-- Prab et Enzo ne sont plus des agents (aucune IA) : simples collègues du bureau 3D, comme Florian.
+delete from public.agents where id in ('conseil_web', 'conseil_business');
+alter table public.agents drop constraint if exists agents_id_check;
+alter table public.agents add constraint agents_id_check check (id in ('chercheur', 'analyste', 'commercial', 'courrier', 'community'));
+drop table if exists public.advisor_notes;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1942,7 +1951,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025003300', 'agent_schedules'),
   ('20261025003400', 'agent_lunch_break'),
   ('20261025003500', 'advisors'),
-  ('20261025003600', 'prospect_timer')
+  ('20261025003600', 'prospect_timer'),
+  ('20261025003700', 'remove_advisors')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

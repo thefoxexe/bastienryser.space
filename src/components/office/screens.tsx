@@ -20,8 +20,6 @@ const APP: Record<string, string> = {
   commercial: "Envoi",
   courrier: "Boîte de réception",
   community: "Planificateur",
-  conseil_web: "Notes de conseil",
-  conseil_business: "Notes de conseil",
 };
 
 const hour = (iso: string | null | undefined, withDay = false) =>
@@ -122,7 +120,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
               <span className="tabular hidden pr-1 text-[11px] text-white/55 sm:block">
                 {new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(now)}
               </span>
-              {prospectionHref && who.id !== "community" && who.id !== "ceo" && !who.id.startsWith("conseil") ? (
+              {prospectionHref && who.id !== "community" && who.id !== "ceo" ? (
                 <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-white/70 hover:bg-white/10 hover:text-white sm:inline-flex">
                   Ouvrir <ArrowUpRight className="size-3" />
                 </Link>
@@ -140,7 +138,6 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
             {who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
             {who.id === "courrier" ? <InboxApp /> : null}
             {who.id === "community" ? <PlannerApp /> : null}
-            {who.id === "conseil_web" || who.id === "conseil_business" ? <NotesApp agent={who.id} name={who.name} /> : null}
           </div>
         </div>
         <div className="mt-1.5 flex justify-center">
@@ -511,36 +508,6 @@ function PlannerApp() {
 }
 
 // ---------------------------------------------------------------------------
-// Prab et Enzo : dernier avis
-// ---------------------------------------------------------------------------
-
-type NotesData = { note: { verdict: string; content: { titre: string; etat: string; priorites: { titre: string; action: string }[] }; created_at: string } | null };
-
-function NotesApp({ agent, name }: { agent: string; name: string }) {
-  const { data, error } = useScreen<NotesData>(agent);
-  if (!data) return <Loading error={error} />;
-  const n = data.note;
-  if (!n) return <Empty>{name} n&apos;a pas encore rendu d&apos;avis. Demande-le depuis la page Équipe.</Empty>;
-  return (
-    <div className="h-full overflow-y-auto p-4">
-      <p className="text-[11px] text-muted">Avis du {hour(n.created_at, true)}</p>
-      <p className="mt-1 text-[15px] font-semibold">{n.content.titre}</p>
-      <p className="mt-2 text-[12px] text-muted">{n.content.etat}</p>
-      <ol className="mt-3 flex flex-col gap-2">
-        {n.content.priorites.map((p, i) => (
-          <li key={p.titre} className="rounded-[10px] bg-fill px-3 py-2">
-            <p className="text-[12px] font-medium">
-              {i + 1}. {p.titre}
-            </p>
-            <p className="mt-0.5 text-[11px]">{p.action}</p>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Bastien (CEO) : le fil des infos que l'équipe lui apporte
 // ---------------------------------------------------------------------------
 
@@ -558,10 +525,8 @@ const TEAM_COLOR: Record<string, string> = {
   commercial: "#e0864f",
   courrier: "#3fb59a",
   community: "#d9669b",
-  conseil_web: "#c9a23c",
-  conseil_business: "#4aa3c7",
 };
-const TEAM_NAME: Record<string, string> = { chercheur: "Léa", analyste: "Marc", commercial: "Salma", courrier: "Noah", community: "Emma", conseil_web: "Prab", conseil_business: "Enzo" };
+const TEAM_NAME: Record<string, string> = { chercheur: "Léa", analyste: "Marc", commercial: "Salma", courrier: "Noah", community: "Emma" };
 
 function CeoApp() {
   const { data, error } = useScreen<CeoData>("ceo");
