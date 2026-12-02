@@ -185,7 +185,7 @@ class Person {
     skin: number,
     hair: number,
     seat: V2,
-    opts: { suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean } = {},
+    opts: { suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
   ) {
     this.pos = { ...seat };
     const mat = (c: number, r = 0.75) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
@@ -279,6 +279,30 @@ class Person {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(opts.eyes ? 0.022 : 0.018, 10, 8), mat(opts.eyes ?? 0x1a1a1a, 0.3));
       eye.position.set(side * 0.06, 0.12, 0.155);
       this.head.add(eye);
+    }
+    if (opts.fringe) {
+      // Frange en bataille qui tombe sur le front.
+      for (const [x, rz, w] of [
+        [-0.07, 0.25, 0.14],
+        [0.05, -0.15, 0.16],
+        [0.13, -0.4, 0.08],
+      ] as const) {
+        const lock = new THREE.Mesh(new RoundedBoxGeometry(w, 0.07, 0.07, 2, 0.03), hairM);
+        lock.position.set(x, 0.205, 0.14);
+        lock.rotation.set(0.35, 0, rz);
+        this.head.add(lock);
+      }
+    }
+    if (opts.stubble) {
+      // Barbe de quelques jours, à peine marquée.
+      const stub = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.11, 0.1, 2, 0.045), new THREE.MeshStandardMaterial({ color: opts.stubble, roughness: 1, transparent: true, opacity: 0.45 }));
+      stub.position.set(0, 0.0, 0.105);
+      this.head.add(stub);
+    }
+    if (opts.mustache) {
+      const stache = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.03, 0.035, 2, 0.012), mat(opts.mustache, 0.9));
+      stache.position.set(0, 0.062, 0.163);
+      this.head.add(stache);
     }
     if (opts.beard) {
       // Petite barbe courte et moustache.
@@ -1315,7 +1339,8 @@ export function createOffice(
   people.set("ceo", ceo);
 
   // Florian, le tyran originel : il ne travaille pas, il surveille.
-  const florian = new Person("florian", 0x3d4047, SKINS[3], 0x8d8d8d, { x: 2, z: AISLE_Z }, { suit: true });
+  // D'après sa photo : peau claire, cheveux châtain clair en bataille, yeux bleu-gris, moustache rousse, t-shirt noir.
+  const florian = new Person("florian", 0x1c1c1f, 0xf1c6ab, 0x9a7448, { x: 2, z: AISLE_Z }, { eyes: 0x7f9db3, fringe: true, mustache: 0xb8693a, stubble: 0x9a6a48 });
   florian.tyrant = true;
   florian.root.scale.setScalar(1.06);
   florian.root.visible = false;
