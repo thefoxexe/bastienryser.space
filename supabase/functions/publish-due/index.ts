@@ -16,6 +16,7 @@ import { publishTikTok } from "../_shared/tiktok.ts";
 import { accessToken, ACCOUNT_COLUMNS, blueskyFor, type AccountRow } from "../_shared/tokens.ts";
 import { publishX } from "../_shared/x.ts";
 import { publishYouTube, youtubeTitle } from "../_shared/youtube.ts";
+import { onDuty, type Schedule } from "../_shared/schedule.ts";
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MIN = [2, 10]; // après le 1er puis le 2e échec
@@ -51,9 +52,9 @@ Deno.serve(async (req) => {
 
   await db.rpc("release_stale_targets");
   // Emma (community manager) éteinte depuis la page Équipe : les publications attendent qu'on la rallume.
-  const { data: agent } = await db.from("agents").select("enabled").eq("id", "community").maybeSingle();
-  if (agent && !agent.enabled) {
-    await heartbeat(db, "publish-due", true, "Community manager en pause");
+  const { data: agent } = await db.from("agents").select("enabled, schedule").eq("id", "community").maybeSingle();
+  if (agent && (!agent.enabled || !onDuty(agent.schedule as Schedule | null))) {
+    await heartbeat(db, "publish-due", true, agent.enabled ? "Community manager hors de ses horaires" : "Community manager en pause");
     return json({ processed: 0, paused: true });
   }
   const { data: claimed, error } = await db.rpc("claim_due_targets", { p_limit: BATCH });

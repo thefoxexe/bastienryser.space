@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { DEFAULT_SCHEDULE, describeSchedule, onDuty, type Schedule } from "@/lib/schedule";
 
 /**
  * L'équipe du bureau : les cinq agents qui travaillent vraiment (prospection et réseaux sociaux),
@@ -16,6 +17,9 @@ export type Agent = {
   role: string;
   color: string;
   enabled: boolean;
+  /** Emploi du temps et présence à son poste en ce moment. */
+  schedule: Schedule;
+  onDuty: boolean;
   status: AgentStatus;
   /** Ce qu'il fait en ce moment, ou pourquoi il ne fait rien. */
   today: string;
@@ -93,7 +97,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     found30,
     emails30,
   ] = await Promise.all([
-    supabase.from("agents").select("id, enabled, name"),
+    supabase.from("agents").select("id, enabled, name, schedule"),
     supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls").eq("enabled", true),
     Promise.all((Object.keys(AGENT_META) as AgentId[]).map(lastLog)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since)),
@@ -117,6 +121,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
 
   const enabled = new Map((agentsRes.data ?? []).map((a) => [a.id as string, a.enabled as boolean]));
   const isOn = (id: AgentId) => enabled.get(id) ?? true;
+  const schedules = new Map((agentsRes.data ?? []).map((a) => [a.id as string, (a.schedule as Schedule | null) ?? DEFAULT_SCHEDULE]));
   const names = new Map((agentsRes.data ?? []).filter((a) => a.name).map((a) => [a.id as string, a.name as string]));
   const settings = settingsRes.data ?? [];
   const prospecting = settings.length > 0;
@@ -130,9 +135,22 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
 
-  const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled">): Agent => {
+  const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled" | "schedule" | "onDuty">): Agent => {
     const on = isOn(id);
-    return { id, ...AGENT_META[id], name: names.get(id) ?? AGENT_META[id].name, enabled: on, ...rest, status: on ? rest.status : "off", today: on ? rest.today : "Éteint depuis la page Équipe" };
+    const schedule = schedules.get(id) ?? DEFAULT_SCHEDULE;
+    const duty = onDuty(schedule);
+    return {
+      id,
+      ...AGENT_META[id],
+      name: names.get(id) ?? AGENT_META[id].name,
+      enabled: on,
+      schedule,
+      onDuty: duty,
+      ...rest,
+      // Hors de ses horaires, il ne travaille pas (et ne coûte rien).
+      status: !on || !duty ? "off" : rest.status,
+      today: !on ? "Éteint depuis la page Équipe" : !duty ? `Hors horaires (${describeSchedule(schedule)})` : rest.today,
+    };
   };
 
   const agents: Agent[] = [

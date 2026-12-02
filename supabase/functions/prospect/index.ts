@@ -12,6 +12,7 @@ import { SUPABASE_URL } from "../_shared/env.ts";
 import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
 import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
 import { defaultSearches } from "../_shared/prospect-searches.ts";
+import { DEFAULT_SCHEDULE, onDuty, type Schedule, workdaysLeftInMonth, workdayProgress } from "../_shared/schedule.ts";
 import { fetchReplies, htmlEmail, htmlToText, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, authorize, heartbeat, isAdminRequest, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
@@ -55,10 +56,12 @@ async function log(db: SupabaseClient, agent: AgentId, businessId: string, messa
 }
 
 /** Agents allumés (page Équipe). */
-async function agentsOn(db: SupabaseClient): Promise<Set<string>> {
-  const { data } = await db.from("agents").select("id, enabled");
-  if (!data?.length) return new Set(["chercheur", "analyste", "commercial", "courrier"]);
-  return new Set(data.filter((a) => a.enabled).map((a) => a.id));
+/** Agents allumés et, sauf lancement manuel, à leur poste selon leur emploi du temps. */
+async function agentsOn(db: SupabaseClient, manual: boolean): Promise<{ on: Set<string>; schedules: Map<string, Schedule> }> {
+  const { data } = await db.from("agents").select("id, enabled, schedule");
+  const schedules = new Map((data ?? []).map((a) => [a.id as string, (a.schedule as Schedule | null) ?? DEFAULT_SCHEDULE]));
+  if (!data?.length) return { on: new Set(manual ? ["chercheur", "analyste", "commercial", "courrier"] : []), schedules };
+  return { on: new Set(data.filter((a) => a.enabled && (manual || onDuty(schedules.get(a.id)))).map((a) => a.id)), schedules };
 }
 
 /** Nom d'entreprise comparable : minuscules, sans accents, sans forme juridique ni ponctuation. */
@@ -374,7 +377,7 @@ async function seedSearches(db: SupabaseClient, businessId: string) {
   return rows.length;
 }
 
-async function discover(db: SupabaseClient, s: Settings, key: string, customers: string[], manual: boolean) {
+async function discover(db: SupabaseClient, s: Settings, key: string, customers: string[], manual: boolean, schedule: Schedule) {
   // Aucune recherche : le chercheur prépare lui-même la liste (métiers du bâtiment × villes des trois régions).
   const { count: searchCount } = await db.from("prospect_searches").select("id", { count: "exact", head: true }).eq("business_id", s.business_id);
   if (!searchCount) {
@@ -382,18 +385,16 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
     await log(db, "chercheur", s.business_id, `Liste de recherches préparée : ${n} métiers × villes.`);
   }
 
-  // Budget : 900 recherches par mois (part gratuite de Google), réparties en parts égales sur les jours restants,
-  // et sur les heures de chaque jour, week-end compris (le week-end remplit la réserve).
+  // Budget : 900 recherches par mois (part gratuite de Google).
   const day = zurich().day;
   const month = day.slice(0, 7);
   const monthCalls = s.places_month === month ? s.places_calls : 0;
   if (monthCalls >= PLACES_MONTHLY_CAP) return 0;
   const dayCalls = s.places_day === day ? s.places_day_calls : 0;
-  const [y, m, d] = day.split("-").map(Number);
-  const daysLeft = new Date(Date.UTC(y, m, 0)).getUTCDate() - d + 1;
-  const dailyBudget = Math.max(1, Math.floor((PLACES_MONTHLY_CAP - monthCalls + dayCalls) / daysLeft));
-  const z = zurich();
-  const allowedSoFar = Math.ceil((dailyBudget * (z.hour * 60 + z.minute + 10)) / 1440);
+  // Budget réparti sur les jours de travail de Léa restant dans le mois, puis sur ses heures de travail.
+  const dailyBudget = Math.max(1, Math.floor((PLACES_MONTHLY_CAP - monthCalls + dayCalls) / workdaysLeftInMonth(schedule)));
+  const progress = workdayProgress(schedule);
+  const allowedSoFar = schedule.always ? Math.ceil((dailyBudget * (zurich().hour * 60 + zurich().minute + 10)) / 1440) : Math.ceil((dailyBudget * (progress.done + 10)) / progress.total);
   if (!manual && dayCalls >= allowedSoFar) return 0;
   if (dayCalls >= dailyBudget) return 0;
 
@@ -588,8 +589,10 @@ async function stopNewCustomers(db: SupabaseClient, s: Settings, customers: stri
 async function tick(db: SupabaseClient, s: Settings, only?: string) {
   const deadline = Date.now() + BUDGET_MS;
   const report: Record<string, number | string> = {};
-  const on = await agentsOn(db);
   const manual = !!only;
+  const { on, schedules } = await agentsOn(db, manual);
+  // Personne à son poste (nuit, week-end…) : rien ne tourne, aucune requête, aucun crédit.
+  if (!["chercheur", "analyste", "commercial", "courrier"].some((a) => on.has(a))) return { skipped: "hors horaires" };
   const box = await mailBox(db, s);
   const customers = await customerNames(db, s.business_id);
   await stopNewCustomers(db, s, customers);
@@ -608,7 +611,7 @@ async function tick(db: SupabaseClient, s: Settings, only?: string) {
     const key = s.places_key_ref ? await readToken(db, s.places_key_ref) : null;
     if (key) {
       try {
-        report.found = await discover(db, s, key, customers, manual);
+        report.found = await discover(db, s, key, customers, manual, schedules.get("chercheur") ?? DEFAULT_SCHEDULE);
       } catch (e) {
         report.discover_error = e instanceof Error ? e.message : "Recherche impossible";
         await log(db, "chercheur", s.business_id, String(report.discover_error), "error");

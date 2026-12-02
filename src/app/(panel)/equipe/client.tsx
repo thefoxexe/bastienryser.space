@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { Check, Loader2, Pencil } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { renameAgent, saveKnowledge, setAgentEnabled } from "./actions";
+import { renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule } from "./actions";
+import type { Schedule } from "@/lib/schedule";
 
 export function AgentSwitch({ id, enabled, name }: { id: string; enabled: boolean; name: string }) {
   const router = useRouter();
@@ -83,5 +84,66 @@ export function AgentName({ id, name }: { id: string; name: string }) {
       </Button>
       {error ? <span className="text-[12px] text-danger">{error}</span> : null}
     </form>
+  );
+}
+
+const DAYS = ["L", "M", "M", "J", "V", "S", "D"];
+
+/** Horaires de l'agent : jours, heure de début et de fin, ou à toute heure. */
+export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule }) {
+  const router = useRouter();
+  const [always, setAlways] = useState(!!schedule.always);
+  const [days, setDays] = useState<number[]>(schedule.days);
+  const [start, setStart] = useState(schedule.start);
+  const [end, setEnd] = useState(schedule.end);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, run] = useTransition();
+  const toggle = (d: number) => setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex items-center gap-2 text-[13px]">
+        <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} className="accent-[var(--ink)]" />
+        À toute heure
+      </label>
+      {!always ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex gap-1">
+            {DAYS.map((label, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => toggle(i + 1)}
+                className={cn("grid size-8 place-items-center rounded-full text-[12px] font-semibold transition", days.includes(i + 1) ? "bg-ink text-ink-text" : "bg-fill text-muted")}
+                aria-pressed={days.includes(i + 1)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-[13px]">
+            <Input type="time" value={start} onChange={(e) => setStart(e.target.value)} className="h-9 w-28" aria-label="Début" />
+            <span className="text-muted">à</span>
+            <Input type="time" value={end} onChange={(e) => setEnd(e.target.value)} className="h-9 w-28" aria-label="Fin" />
+          </div>
+        </div>
+      ) : null}
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          disabled={pending}
+          onClick={() =>
+            run(async () => {
+              const res = await setAgentSchedule({ id: id as never, always, days, start, end });
+              setMsg(res.error ? { ok: false, text: res.error } : { ok: true, text: "Horaires enregistrés." });
+              router.refresh();
+            })
+          }
+        >
+          {pending ? <Loader2 className="animate-spin" /> : null} Enregistrer les horaires
+        </Button>
+        {msg ? <span className={cn("text-[12px]", msg.ok ? "text-muted" : "text-danger")}>{msg.text}</span> : null}
+      </div>
+    </div>
   );
 }

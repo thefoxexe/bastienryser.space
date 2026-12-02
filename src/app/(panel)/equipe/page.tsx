@@ -11,7 +11,8 @@ import { prospectSettings } from "@/lib/prospects";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../b/[slug]/prospection/client";
-import { AgentName, AgentSwitch, KnowledgeForm } from "./client";
+import { AgentName, AgentSwitch, KnowledgeForm, ScheduleForm } from "./client";
+import { describeSchedule } from "@/lib/schedule";
 
 export const metadata: Metadata = { title: "Équipe" };
 
@@ -125,6 +126,9 @@ export default async function TeamPage() {
                 </div>
               </div>
 
+              <Section title={`Horaires · ${describeSchedule(a.schedule)}`} hint="En dehors de ses horaires, l'agent ne fait rien : aucune requête, aucun crédit d'IA. Dans le bureau, il dort à son poste.">
+                <ScheduleForm id={a.id} schedule={a.schedule} />
+              </Section>
               {biz && settings && a.id === "chercheur" ? (
                 <Section title="Clé Google Maps">
                   <PlacesForm settings={settings} slug={biz.slug} />
