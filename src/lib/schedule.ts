@@ -1,8 +1,9 @@
 // Emploi du temps des agents (heure de Zurich). Même logique que supabase/functions/_shared/schedule.ts.
 
-export type Schedule = { always?: boolean; days: number[]; start: string; end: string };
+/** pause : coupure de midi (aucune activité pendant ce créneau, même pour un agent « à toute heure »). */
+export type Schedule = { always?: boolean; days: number[]; start: string; end: string; pause?: { start: string; end: string } | null };
 
-export const DEFAULT_SCHEDULE: Schedule = { days: [1, 2, 3, 4, 5], start: "08:00", end: "17:30" };
+export const DEFAULT_SCHEDULE: Schedule = { days: [1, 2, 3, 4, 5], start: "08:00", end: "17:30", pause: { start: "12:00", end: "13:00" } };
 
 const minutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -22,17 +23,25 @@ export function zurichClock(d = new Date()) {
 
 export function onDuty(s: Schedule | null | undefined, d = new Date()) {
   const sch = s ?? DEFAULT_SCHEDULE;
-  if (sch.always) return true;
   const { day, minute } = zurichClock(d);
+  if (sch.pause && minute >= minutes(sch.pause.start) && minute < minutes(sch.pause.end)) return false;
+  if (sch.always) return true;
   return sch.days.includes(day) && minute >= minutes(sch.start) && minute < minutes(sch.end);
+}
+
+/** Minutes de travail entre deux heures de la journée, coupure de midi déduite. */
+function workedBetween(s: Schedule, from: number, to: number) {
+  const a = Math.max(from, minutes(s.start));
+  const b = Math.min(to, minutes(s.end));
+  let total = Math.max(0, b - a);
+  if (s.pause) total -= Math.max(0, Math.min(b, minutes(s.pause.end)) - Math.max(a, minutes(s.pause.start)));
+  return Math.max(0, total);
 }
 
 /** Minutes de travail déjà faites aujourd'hui et minutes de travail totales de la journée. */
 export function workdayProgress(s: Schedule, d = new Date()) {
-  const start = minutes(s.start);
-  const end = minutes(s.end);
   const { minute } = zurichClock(d);
-  return { done: Math.max(0, Math.min(end, minute) - start), total: Math.max(1, end - start) };
+  return { done: workedBetween(s, 0, minute), total: Math.max(1, workedBetween(s, 0, 24 * 60)), left: workedBetween(s, minute, 24 * 60) };
 }
 
 /** Jours de travail restants dans le mois, aujourd'hui compris. */
@@ -52,10 +61,10 @@ const DAY_SHORT = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
 
 /** « lun–ven, 08:00–17:30 », « tous les jours, 08:00–17:30 » ou « à toute heure ». */
 export function describeSchedule(s: Schedule) {
-  if (s.always) return "à toute heure";
+  if (s.always) return s.pause ? `à toute heure, sauf ${s.pause.start}–${s.pause.end}` : "à toute heure";
   const days = [...s.days].sort((a, b) => a - b);
   const consecutive = days.every((d, i) => i === 0 || d === days[i - 1] + 1);
   const span =
     days.length === 7 ? "tous les jours" : days.length && consecutive && days.length > 2 ? `${DAY_SHORT[days[0] - 1]}–${DAY_SHORT[days.at(-1)! - 1]}` : days.map((d) => DAY_SHORT[d - 1]).join(", ") || "aucun jour";
-  return `${span}, ${s.start}–${s.end}`;
+  return `${span}, ${s.start}–${s.end}${s.pause ? `, pause ${s.pause.start}–${s.pause.end}` : ""}`;
 }

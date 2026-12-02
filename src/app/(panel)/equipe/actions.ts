@@ -57,6 +57,7 @@ const scheduleSchema = z.object({
   days: z.array(z.number().int().min(1).max(7)).max(7),
   start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  pause: z.object({ start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).nullable(),
 });
 
 /** Emploi du temps d'un agent : en dehors, il ne fait rien (aucune requête, aucun crédit). */
@@ -64,13 +65,14 @@ export async function setAgentSchedule(raw: z.infer<typeof scheduleSchema>) {
   await requireAdmin();
   const parsed = scheduleSchema.safeParse(raw);
   if (!parsed.success) return { error: "Horaires invalides." };
-  const { id, always, days, start, end } = parsed.data;
+  const { id, always, days, start, end, pause } = parsed.data;
   if (!always && !days.length) return { error: "Choisis au moins un jour." };
   if (!always && start >= end) return { error: "L'heure de fin doit venir après l'heure de début." };
+  if (pause && pause.start >= pause.end) return { error: "La fin de la pause doit venir après son début." };
   const supabase = await createClient();
   const { error } = await supabase
     .from("agents")
-    .upsert({ id, schedule: { always, days: [...new Set(days)].sort(), start, end }, updated_at: new Date().toISOString() });
+    .upsert({ id, schedule: { always, days: [...new Set(days)].sort(), start, end, pause }, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
   revalidatePath("/equipe");
   revalidatePath("/", "layout");

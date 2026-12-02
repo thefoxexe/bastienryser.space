@@ -1824,6 +1824,13 @@ update public.agents set schedule = '{"days":[1,2,3,4,5],"start":"08:00","end":"
 update public.agents set schedule = '{"always":true,"days":[1,2,3,4,5,6,7],"start":"00:00","end":"23:59"}'::jsonb where id = 'community';
 
 -- ===========================================================================
+-- 20261025003400_agent_lunch_break.sql
+-- ===========================================================================
+-- Pause de midi pour tous les agents : aucune activité entre 12 h et 13 h (heure de Zurich).
+alter table public.agents alter column schedule set default '{"days":[1,2,3,4,5],"start":"08:00","end":"17:30","pause":{"start":"12:00","end":"13:00"}}'::jsonb;
+update public.agents set schedule = schedule || '{"pause":{"start":"12:00","end":"13:00"}}'::jsonb;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1864,7 +1871,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025003000', 'agents'),
   ('20261025003100', 'signature_html'),
   ('20261025003200', 'agent_names'),
-  ('20261025003300', 'agent_schedules')
+  ('20261025003300', 'agent_schedules'),
+  ('20261025003400', 'agent_lunch_break')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

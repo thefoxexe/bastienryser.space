@@ -277,7 +277,7 @@ async function slugOf(db: SupabaseClient, businessId: string) {
 
 type ProspectRow = { id: string; business_id: string; name: string; email: string | null; domain: string | null; language: Lang; status: string; stop_token: string };
 
-async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: boolean) {
+async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: boolean, schedule: Schedule) {
   if (!officeHours()) return 0;
   const { count: today } = await db
     .from("prospect_messages")
@@ -289,9 +289,8 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: bo
   const remaining = s.daily_limit - (today ?? 0);
   if (remaining <= 0) return 0;
   // Envois répartis au hasard sur la journée de bureau : à chaque passage, la part qui reste à faire
-  // divisée par le nombre de passages restants avant 17 h 30.
-  const z = zurich();
-  const ticksLeft = Math.max(1, Math.floor((17 * 60 + 30 - (z.hour * 60 + z.minute)) / 10));
+  // divisée par le nombre de passages restants de sa journée (coupure de midi déduite).
+  const ticksLeft = Math.max(1, Math.floor(workdayProgress(schedule).left / 10));
   const expected = remaining / ticksLeft;
   let room = manual ? Math.min(remaining, 3) : Math.min(2, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
   if (room <= 0) return 0;
@@ -605,7 +604,7 @@ async function tick(db: SupabaseClient, s: Settings, only?: string) {
       await log(db, "courrier", s.business_id, `Lecture de la boîte impossible : ${report.inbox_error}`, "error");
     }
   }
-  if (box && on.has("commercial") && (!only || only === "send")) report.sent = await sendDue(db, s, box, manual);
+  if (box && on.has("commercial") && (!only || only === "send")) report.sent = await sendDue(db, s, box, manual, schedules.get("commercial") ?? DEFAULT_SCHEDULE);
 
   if (on.has("chercheur") && (!only || only === "discover")) {
     const key = s.places_key_ref ? await readToken(db, s.places_key_ref) : null;

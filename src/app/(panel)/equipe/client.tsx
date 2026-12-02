@@ -96,6 +96,9 @@ export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule 
   const [days, setDays] = useState<number[]>(schedule.days);
   const [start, setStart] = useState(schedule.start);
   const [end, setEnd] = useState(schedule.end);
+  const [lunch, setLunch] = useState(!!schedule.pause);
+  const [pauseStart, setPauseStart] = useState(schedule.pause?.start ?? "12:00");
+  const [pauseEnd, setPauseEnd] = useState(schedule.pause?.end ?? "13:00");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, run] = useTransition();
   const toggle = (d: number) => setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
@@ -127,6 +130,19 @@ export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule 
           </div>
         </div>
       ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[13px]">
+          <input type="checkbox" checked={lunch} onChange={(e) => setLunch(e.target.checked)} className="accent-[var(--ink)]" />
+          Pause de midi
+        </label>
+        {lunch ? (
+          <div className="flex items-center gap-2 text-[13px]">
+            <Input type="time" value={pauseStart} onChange={(e) => setPauseStart(e.target.value)} className="h-9 w-28" aria-label="Début de la pause" />
+            <span className="text-muted">à</span>
+            <Input type="time" value={pauseEnd} onChange={(e) => setPauseEnd(e.target.value)} className="h-9 w-28" aria-label="Fin de la pause" />
+          </div>
+        ) : null}
+      </div>
       <div className="flex items-center gap-2">
         <Button
           type="button"
@@ -134,7 +150,7 @@ export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule 
           disabled={pending}
           onClick={() =>
             run(async () => {
-              const res = await setAgentSchedule({ id: id as never, always, days, start, end });
+              const res = await setAgentSchedule({ id: id as never, always, days, start, end, pause: lunch ? { start: pauseStart, end: pauseEnd } : null });
               setMsg(res.error ? { ok: false, text: res.error } : { ok: true, text: "Horaires enregistrés." });
               router.refresh();
             })
