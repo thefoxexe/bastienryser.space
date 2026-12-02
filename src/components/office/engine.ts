@@ -43,7 +43,8 @@ const DESKS: Record<string, { x: number; z: number; ry?: number }> = {
   conseil_web: { x: -8.3, z: 2.4 },
   conseil_business: { x: -5.7, z: 2.4 },
 };
-const COFFEE = { x: 8.6, z: -5.2 };
+// Coin café : comptoir contre le mur de droite ; on s'y sert debout, tourné vers le mur.
+const COFFEE = { x: 8.75, z: -3.6 };
 // Apparence de chaque membre de l'équipe (peau, cheveux, et quelques détails).
 type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; cloth?: number; necklace?: boolean; tucked?: boolean; gamer?: boolean };
 const LOOKS: Record<string, Look> = {
@@ -60,12 +61,15 @@ const LOOKS: Record<string, Look> = {
   conseil_business: { skin: 0xe2b48c, hair: 0x1c1612, beard: true, glasses: true, gamer: true },
 };
 // Canapés : ceux qui n'ont rien à faire s'y posent (et Florian les laisse tranquilles).
+// Salon : un canapé en long dans l'alignement du dernier îlot (face à la télé du mur de droite),
+// un autre tout au fond côté sud, tourné vers le salon.
 const SOFA_SEATS: { pos: V2; yaw: number }[] = [
-  { pos: { x: 7.35, z: 1.75 }, yaw: Math.PI },
-  { pos: { x: 8.2, z: 1.75 }, yaw: Math.PI },
-  { pos: { x: 8.95, z: 1.75 }, yaw: Math.PI },
-  { pos: { x: 9.35, z: -0.95 }, yaw: -Math.PI / 2 },
-  { pos: { x: 9.35, z: -0.05 }, yaw: -Math.PI / 2 },
+  { pos: { x: 6.8, z: 0.75 }, yaw: Math.PI / 2 },
+  { pos: { x: 6.8, z: 1.5 }, yaw: Math.PI / 2 },
+  { pos: { x: 6.8, z: 2.25 }, yaw: Math.PI / 2 },
+  { pos: { x: 7.75, z: 3.9 }, yaw: Math.PI },
+  { pos: { x: 8.55, z: 3.9 }, yaw: Math.PI },
+  { pos: { x: 9.35, z: 3.9 }, yaw: Math.PI },
 ];
 // Le poste de Florian : une chaise près de l'entrée, d'où il voit tout l'open space.
 const FLORIAN_POST: V2 = { x: -3.55, z: -6.15 };
@@ -92,7 +96,8 @@ const ROAD_END = 34;
 // Covoiturage : 3 voitures pour l'équipe. Emma vient à pied.
 const CAR_OF: Record<string, number> = { chercheur: 0, analyste: 0, commercial: 1, courrier: 1, conseil_web: 2, conseil_business: 2 };
 const WALK_FROM = { x: 13, z: BACK_WALK_Z };
-const TABLE = { x: -1.7, z: 1.3 };
+// Grande table, au centre de la partie avant.
+const TABLE = { x: 1.3, z: 1.4 };
 // Grande table : 8 places pour le repas de midi (position assise, regard vers le centre).
 const TABLE_RADIUS = 1.05;
 const LUNCH_SEATS = Array.from({ length: 8 }, (_, i) => {
@@ -101,7 +106,7 @@ const LUNCH_SEATS = Array.from({ length: 8 }, (_, i) => {
 });
 // Bureau des conseillers : x < -4 et z > -1, porte dans la paroi de droite.
 const ADVISORS_ROOM = { door: { x: -4, z: 0.3 } };
-const LOUNGE = { x: 8.2, z: 1.2 };
+const LOUNGE = { x: 8.25, z: 1.5 };
 
 /** Point d'un bureau, donné dans son repère (x : à droite de la personne assise, z : vers son écran), en coordonnées du bureau. */
 const deskPoint = (id: string, lx: number, lz: number): V2 => {
@@ -132,8 +137,12 @@ const OBSTACLES: Box[] = [
       return { x0: d.x - side[0], x1: d.x + side[0], z0: d.z - side[1], z1: d.z + side[1] };
     }),
   { x0: TABLE.x - 1.85, x1: TABLE.x + 1.85, z0: TABLE.z - 1.85, z1: TABLE.z + 1.85 },
-  { x0: 7.5, x1: 8.9, z0: 0.35, z1: 1.05 },
-  { x0: 9.0, x1: 9.95, z0: -1.5, z1: 0.5 },
+  // Salon : dossier du canapé en long, table basse, canapé du fond, meuble télé ; comptoir du café.
+  { x0: 6.1, x1: 6.6, z0: 0.15, z1: 2.85 },
+  { x0: 7.65, x1: 8.85, z0: 1.15, z1: 1.85 },
+  { x0: 7.2, x1: 9.95, z0: 4.05, z1: 4.75 },
+  { x0: 9.5, x1: 9.95, z0: 0.7, z1: 2.3 },
+  { x0: 9.2, x1: 9.95, z0: -4.85, z1: -2.35 },
 ];
 // Couloir entre le bureau du CEO et celui des conseillers (l'allée principale s'arrête à la vitre du CEO).
 const CORRIDOR_Z = -1.6;
@@ -1541,27 +1550,40 @@ export function createOffice(
     plates.push(plate);
     world.add(plate);
   }
-  const coffee = box(0.7, 1.15, 0.55, 0x2b2e33, 0.06, 0.35);
-  coffee.position.set(COFFEE.x + 0.6, 0.58, COFFEE.z - 0.9);
-  const counter = box(2.4, 0.9, 0.7, p.deskTop, 0.04);
-  counter.position.set(COFFEE.x, 0.45, COFFEE.z - 1.0);
+  // Café : comptoir le long du mur de droite, machine au bout côté fond.
+  const counter = box(0.7, 0.9, 2.4, p.deskTop, 0.04);
+  counter.position.set(9.6, 0.45, COFFEE.z);
+  const coffee = box(0.55, 1.15, 0.7, 0x2b2e33, 0.06, 0.35);
+  coffee.position.set(9.65, 0.58, COFFEE.z - 0.75);
   world.add(counter, coffee);
   const coffeeLight = new THREE.Mesh(new THREE.CircleGeometry(0.05, 12), new THREE.MeshBasicMaterial({ color: 0x3ddc70 }));
-  coffeeLight.position.set(COFFEE.x + 0.6, 0.95, COFFEE.z - 0.62);
+  coffeeLight.position.set(9.36, 0.95, COFFEE.z - 0.75);
+  coffeeLight.rotation.y = -Math.PI / 2;
   world.add(coffeeLight);
-  const lounge = box(2.6, 0.42, 0.9, dark ? 0x4a3f38 : 0xc8b8a6, 0.16);
-  lounge.position.set(LOUNGE.x, 0.28, LOUNGE.z + 0.6);
-  const loungeBack = box(2.6, 0.5, 0.22, dark ? 0x4a3f38 : 0xc8b8a6, 0.1);
-  loungeBack.position.set(LOUNGE.x, 0.66, LOUNGE.z + 1.0);
-  const lowTable = box(1.2, 0.35, 0.6, p.desk, 0.05);
-  lowTable.position.set(LOUNGE.x, 0.18, LOUNGE.z - 0.5);
+  const fabric = dark ? 0x4a3f38 : 0xc8b8a6;
+  // Canapé en long, dossier côté îlots, assise tournée vers la télé.
+  const lounge = box(0.9, 0.42, 2.6, fabric, 0.16);
+  lounge.position.set(6.6, 0.28, LOUNGE.z);
+  const loungeBack = box(0.22, 0.5, 2.6, fabric, 0.1);
+  loungeBack.position.set(6.2, 0.66, LOUNGE.z);
+  const lowTable = box(1.2, 0.35, 0.7, p.desk, 0.05);
+  lowTable.position.set(LOUNGE.x, 0.18, LOUNGE.z);
   world.add(lounge, loungeBack, lowTable);
-  // Second canapé le long du mur de droite, et la chaise de Florian près de l'entrée.
-  const sofa2 = box(0.9, 0.42, 2.0, dark ? 0x4a3f38 : 0xc8b8a6, 0.16);
-  sofa2.position.set(9.45, 0.28, -0.5);
-  const sofa2Back = box(0.22, 0.5, 2.0, dark ? 0x4a3f38 : 0xc8b8a6, 0.1);
-  sofa2Back.position.set(9.85, 0.66, -0.5);
+  // Canapé du fond, tout au sud, tourné vers le salon.
+  const sofa2 = box(2.6, 0.42, 0.9, fabric, 0.16);
+  sofa2.position.set(8.55, 0.28, 4.25);
+  const sofa2Back = box(2.6, 0.5, 0.22, fabric, 0.1);
+  sofa2Back.position.set(8.55, 0.66, 4.65);
   world.add(sofa2, sofa2Back);
+  // Télé au mur de droite, sur un meuble bas, face au canapé.
+  const tvStand = box(0.45, 0.45, 1.6, p.desk, 0.04);
+  tvStand.position.set(9.72, 0.23, LOUNGE.z);
+  const tvFrame = box(0.06, 0.82, 1.42, 0x111214, 0.03, 0.3);
+  tvFrame.position.set(9.95, 1.55, LOUNGE.z);
+  const tvScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.74), new THREE.MeshStandardMaterial({ color: 0x0c0e11, emissive: 0x1b2a3a, emissiveIntensity: 0.6, roughness: 0.15 }));
+  tvScreen.position.set(9.915, 1.55, LOUNGE.z);
+  tvScreen.rotation.y = -Math.PI / 2;
+  world.add(tvStand, tvFrame, tvScreen);
   const postChair = chair(p.chair);
   postChair.position.set(FLORIAN_POST.x, 0, FLORIAN_POST.z - 0.1);
   world.add(postChair);
@@ -1613,7 +1635,7 @@ export function createOffice(
   const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.4, 6), frameMat);
   lampPole.position.set(CEO.desk.x - 0.85, 1.0, CEO.desk.z + 0.2);
   world.add(lampBase, lampPole, lampHead);
-  world.add(plant(9.4, -6.3, 1.2), plant(9.4, 3.9, 1.1), plant(-9.4, 3.9, 1.0), plant(-1.4, 3.9, 0.9), plant(6.4, -6.4, 0.8));
+  world.add(plant(9.4, -6.3, 1.2), plant(6.4, 3.9, 1.0), plant(-9.4, 3.9, 1.0), plant(-1.4, 3.9, 0.9), plant(6.4, -6.4, 0.8));
 
   // Personnages
   const people = new Map<string, Person>();
@@ -1968,7 +1990,7 @@ export function createOffice(
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
     } else if (r < 0.35) {
       a.coffee = [...a.coffee.filter((c) => now - c < 600), now];
-      send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 9, Math.PI);
+      send(a, { x: COFFEE.x + Math.random() * 0.15, z: COFFEE.z - 0.3 + Math.random() * 0.7 }, "linger", 9, Math.PI / 2);
       // Il se sert : la tasse apparaît dans sa main à la machine, et le suit jusqu'à son poste.
       a.onArrive = () => {
         a.mode = "stand";
@@ -1984,7 +2006,7 @@ export function createOffice(
     { x: 5.5, z: AISLE_Z },
     { x: -2.6, z: -0.6 },
     { x: 6.8, z: -0.6 },
-    { x: 3, z: 3.2 },
+    { x: 4.4, z: 3.4 },
   ];
   const BARK = ["Au travail !", "On se réveille !", "Moins de café, plus de résultats.", "Je ne te paie pas pour rêver."];
   const OK = ["Hm. Continue.", "Bien.", "Je t'ai à l'œil."];
