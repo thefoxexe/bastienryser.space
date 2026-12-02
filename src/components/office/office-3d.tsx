@@ -34,6 +34,7 @@ function deliveryFor(agent: string, text: string): string | null {
   if (agent === "analyste") return /site lu/i.test(text) ? "commercial" : null;
   if (agent === "commercial") return /à valider|devenu client/i.test(text) ? "ceo" : null;
   if (agent === "courrier") return "ceo";
+  if (agent === "conseil_web" || agent === "conseil_business") return /avis rendu/i.test(text) ? "ceo" : null;
   return null;
 }
 

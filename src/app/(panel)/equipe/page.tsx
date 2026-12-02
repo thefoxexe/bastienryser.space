@@ -11,10 +11,13 @@ import { prospectSettings } from "@/lib/prospects";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../b/[slug]/prospection/client";
-import { AgentName, AgentSwitch, KnowledgeForm, ScheduleForm } from "./client";
+import { AgentName, AgentSwitch, AskAdvisorButton, KnowledgeForm, ScheduleForm } from "./client";
+import { advisorNotes, VERDICT_LABEL, type AdvisorNote } from "@/lib/advisors";
 import { describeSchedule } from "@/lib/schedule";
 
 export const metadata: Metadata = { title: "Équipe" };
+// Un avis de conseiller prend jusqu'à une minute (lecture des chiffres, du site, puis rédaction).
+export const maxDuration = 120;
 
 const STATUS: Record<Agent["status"], { label: string; dot: string }> = {
   working: { label: "Au travail", dot: "bg-[var(--green)]" },
@@ -42,12 +45,13 @@ export default async function TeamPage() {
   const businesses = await listBusinesses();
   const biz = businesses.find((b) => b.modules.includes("prospection")) ?? null;
   const supabase = await createClient();
-  const [office, settings, secrets, logsRes, accounts] = await Promise.all([
+  const [office, settings, secrets, logsRes, accounts, notes] = await Promise.all([
     officeState(biz?.slug ?? null),
     biz ? prospectSettings(biz.id) : Promise.resolve(null),
     edgeSecrets(),
     supabase.from("agent_logs").select("agent, level, message, created_at").order("created_at", { ascending: false }).limit(400),
     Promise.all(businesses.map((b) => listAccounts(b.id))).then((l) => l.flat()),
+    advisorNotes(),
   ]);
   const logs = new Map<string, { level: string; message: string; created_at: string }[]>();
   for (const l of logsRes.data ?? []) logs.set(l.agent, [...(logs.get(l.agent) ?? []), l].slice(0, 25));
@@ -71,6 +75,14 @@ export default async function TeamPage() {
     courrier: [
       { label: "IA Claude (tri des réponses)", ok: claude },
       { label: "Lecture de la boîte (IMAP)", ok: settings?.mail_status === "connected" },
+    ],
+    conseil_web: [
+      { label: "IA Claude (clé ANTHROPIC_API_KEY sur Vercel)", ok: !!process.env.ANTHROPIC_API_KEY },
+      { label: "Search Console et visites (Données › Connecteurs)", ok: null, hint: "sans eux, il le dira" },
+    ],
+    conseil_business: [
+      { label: "IA Claude (clé ANTHROPIC_API_KEY sur Vercel)", ok: !!process.env.ANTHROPIC_API_KEY },
+      { label: "Argent et application Cantia (Données › Connecteurs)", ok: null, hint: "sans eux, il le dira" },
     ],
     community: [{ label: `${connected} compte${connected > 1 ? "s" : ""} de réseaux connecté${connected > 1 ? "s" : ""}`, ok: connected > 0 }],
   };
@@ -151,6 +163,9 @@ export default async function TeamPage() {
                   </Section>
                 </>
               ) : null}
+              {a.id === "conseil_web" || a.id === "conseil_business" ? (
+                <AdvicePanel id={a.id} name={a.name} notes={notes.get(a.id) ?? []} />
+              ) : null}
               {a.id === "community" ? (
                 <Section title="Publications">
                   <p className="text-[13px] text-muted">
@@ -203,5 +218,77 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
         {children}
       </div>
     </details>
+  );
+}
+
+const VERDICT_DOT: Record<AdvisorNote["verdict"], string> = { bien: "bg-[var(--green)]", correct: "bg-[var(--faint)]", a_surveiller: "bg-[#e0a23c]" };
+
+/** Dernier avis du conseiller (état des lieux, ce qui marche, 3 priorités), plus les avis précédents. */
+function AdvicePanel({ id, name, notes }: { id: string; name: string; notes: AdvisorNote[] }) {
+  const [last, ...older] = notes;
+  return (
+    <div className="border-t border-border px-5 py-4 sm:px-6">
+      {last ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-fill px-2.5 py-0.5 font-medium text-text">
+              <span className={cn("size-2 rounded-full", VERDICT_DOT[last.verdict])} /> {VERDICT_LABEL[last.verdict]}
+            </span>
+            Avis du {formatDateTime(last.created_at)}
+          </div>
+          <p className="text-[15px] font-semibold">{last.content.titre}</p>
+          <p className="text-[14px] text-muted">{last.content.etat}</p>
+          {last.content.points_forts.length ? (
+            <div>
+              <p className="text-[12px] font-medium text-muted">Ce qui marche</p>
+              <ul className="mt-1 flex flex-col gap-1">
+                {last.content.points_forts.map((p) => (
+                  <li key={p} className="flex gap-2 text-[13px]">
+                    <Check className="mt-0.5 size-3.5 shrink-0 text-glow" /> {p}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div>
+            <p className="text-[12px] font-medium text-muted">Sur quoi pousser</p>
+            <ol className="mt-1 flex flex-col gap-2.5">
+              {last.content.priorites.map((p, i) => (
+                <li key={p.titre} className="flex gap-3 rounded-[12px] bg-fill px-3 py-2.5">
+                  <span className="tabular text-[13px] font-semibold text-muted">{i + 1}</span>
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-medium">{p.titre}</p>
+                    <p className="mt-0.5 text-[12px] text-muted">{p.pourquoi}</p>
+                    <p className="mt-1 text-[13px]">{p.action}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+          {last.content.a_eviter ? <p className="text-[13px] text-muted">Pas maintenant : {last.content.a_eviter}</p> : null}
+          {last.content.donnees_manquantes.length ? <p className="text-[12px] text-faint">Il lui manque : {last.content.donnees_manquantes.join(" · ")}</p> : null}
+        </div>
+      ) : (
+        <p className="text-[13px] text-muted">{name} n&apos;a pas encore donné d&apos;avis. Il lit les vrais chiffres du panel (et le site), puis te dit où ça en est et sur quoi pousser.</p>
+      )}
+      <div className="mt-4">
+        <AskAdvisorButton id={id} name={name} hasNote={!!last} />
+      </div>
+      {older.length ? (
+        <details className="mt-3">
+          <summary className="cursor-pointer list-none text-[12px] font-medium text-muted">Avis précédents ({older.length})</summary>
+          <ul className="mt-2 flex flex-col gap-1">
+            {older.map((n) => (
+              <li key={n.id} className="flex gap-3 text-[12px]">
+                <span className="tabular w-28 shrink-0 text-faint">{formatDateTime(n.created_at)}</span>
+                <span className="text-muted">
+                  {VERDICT_LABEL[n.verdict]} · {n.content.titre}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
   );
 }

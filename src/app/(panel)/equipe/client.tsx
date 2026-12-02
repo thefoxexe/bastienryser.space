@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Loader2, Pencil } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule } from "./actions";
+import { askAdvisor, renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule } from "./actions";
 import type { Schedule } from "@/lib/schedule";
 
 export function AgentSwitch({ id, enabled, name }: { id: string; enabled: boolean; name: string }) {
@@ -160,6 +160,34 @@ export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule 
         </Button>
         {msg ? <span className={cn("text-[12px]", msg.ok ? "text-muted" : "text-danger")}>{msg.text}</span> : null}
       </div>
+    </div>
+  );
+}
+
+/** Demande un nouvel avis au conseiller (30 secondes à une minute : il lit les chiffres et le site). */
+export function AskAdvisorButton({ id, name, hasNote }: { id: string; name: string; hasNote: boolean }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, run] = useTransition();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        disabled={pending}
+        onClick={() =>
+          run(async () => {
+            setError(null);
+            const res = await askAdvisor({ id }).catch(() => ({ error: "Panel mis à jour : recharge la page." }));
+            if (res.error) setError(res.error);
+            router.refresh();
+          })
+        }
+      >
+        {pending ? <Loader2 className="animate-spin" /> : null}
+        {pending ? `${name} regarde les chiffres…` : hasNote ? `Demander un nouvel avis à ${name}` : `Demander son avis à ${name}`}
+      </Button>
+      {error ? <span className="text-[12px] text-danger">{error}</span> : null}
     </div>
   );
 }

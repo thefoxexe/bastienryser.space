@@ -26,9 +26,12 @@ const DESKS: Record<string, { x: number; z: number }> = {
   commercial: { x: 4.6, z: -4.4 },
   courrier: { x: 1.5, z: 0.9 },
   community: { x: 4.6, z: 0.9 },
+  // Les deux conseillers, côte à côte devant, près de la table de réunion.
+  conseil_web: { x: -1.6, z: 0.9 },
+  conseil_business: { x: -4.4, z: 0.9 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
-const TABLE = { x: -6.3, z: 1.5 };
+const TABLE = { x: -7.2, z: 1.7 };
 const LOUNGE = { x: 8.2, z: 1.2 };
 
 const seatOf = (id: string): V2 => {
