@@ -1022,6 +1022,46 @@ function boardTexture(data: BoardData, accent: string) {
 }
 
 /** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
+/** Messagerie de Prab : liste de discussions et bulles de la conversation ouverte. */
+function chatScreen() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 146;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#ffffff";
+  x.fillRect(0, 0, 76, 146);
+  for (let i = 0; i < 6; i++) {
+    x.fillStyle = i === 0 ? "#eef0ee" : "#ffffff";
+    x.fillRect(0, 10 + i * 22, 76, 22);
+    x.fillStyle = "#25a35a";
+    x.beginPath();
+    x.arc(10, 21 + i * 22, 6, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = "#c8cbc9";
+    x.fillRect(20, 17 + i * 22, 40, 3);
+    x.fillRect(20, 23 + i * 22, 28, 2);
+  }
+  x.fillStyle = "#efe9e1";
+  x.fillRect(76, 0, 180, 146);
+  x.fillStyle = "#1f7a4c";
+  x.fillRect(76, 0, 180, 16);
+  const bubbles = [
+    [false, 60],
+    [true, 70],
+    [false, 90],
+    [true, 50],
+    [false, 76],
+    [true, 84],
+  ] as const;
+  bubbles.forEach(([me, w], i) => {
+    x.fillStyle = me ? "#d6f5c9" : "#ffffff";
+    x.fillRect(me ? 248 - w : 84, 24 + i * 19, w, 13);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Jeu de voiture vu de derrière (route en perspective, immeubles, compteur), redessiné 10 fois par seconde. */
 function gameScreen() {
   const c = document.createElement("canvas");
@@ -1450,7 +1490,7 @@ export function createOffice(
   let wallTex = screenWallpaper(init.brand, null);
   const applyWall = () => {
     for (const [id, m] of deskScreens) {
-      if (id === "conseil_business") continue;
+      if (id === "conseil_business" || id === "conseil_web") continue;
       m.color.setHex(0x000000);
       m.map = wallTex;
       m.emissiveMap = wallTex;
@@ -1535,6 +1575,17 @@ export function createOffice(
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
   deskScreens.set("ceo", ceoDesk.screen);
+  // L'écran de Prab : sa messagerie.
+  {
+    const m = deskScreens.get("conseil_web");
+    if (m) {
+      const chat = chatScreen();
+      m.color.setHex(0x000000);
+      m.map = chat;
+      m.emissiveMap = chat;
+      m.needsUpdate = true;
+    }
+  }
   // L'écran d'Enzo : son jeu de voiture, animé.
   const game = gameScreen();
   {
@@ -1808,7 +1859,7 @@ export function createOffice(
       if (!person) {
         const look = LOOKS[a.id];
         person = new Person(a.id, look?.cloth ?? new THREE.Color(a.color).getHex(), look?.skin ?? SKINS[(i + 1) % SKINS.length], look?.hair ?? HAIRS[(i + 2) % HAIRS.length], seatOf(a.id), look ?? {});
-        person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
+        person.nextIdleAt = performance.now() / 1000 + 30 + Math.random() * 120;
         person.lunchSeat = i % LUNCH_SEATS.length;
         scene.add(person.root);
         people.set(a.id, person);
@@ -1996,15 +2047,16 @@ export function createOffice(
     const busy = team.filter((x) => (x.status === "working" || x.status === "waiting" || x.status === "alert") && x.mode === "sit" && now > x.nextIdleAt);
     if (!busy.length) return;
     const a = busy[Math.floor(Math.random() * busy.length)];
-    a.nextIdleAt = now + 60 + Math.random() * 80;
+    // Des pauses plus rares : chacun ne se pose la question que toutes les 4 à 8 minutes, et le plus souvent reste à son poste.
+    a.nextIdleAt = now + 240 + Math.random() * 240;
     const partner = busy.find((b) => b !== a);
     const r = Math.random();
-    if (partner && r < 0.2) {
+    if (partner && r < 0.15) {
       partner.nextIdleAt = a.nextIdleAt;
       send(a, { x: TABLE.x - 0.6, z: TABLE.z + 2.1 }, "linger", 11, Math.PI / 2);
       send(partner, { x: TABLE.x + 0.6, z: TABLE.z + 2.1 }, "linger", 11, -Math.PI / 2);
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
-    } else if (r < 0.55) {
+    } else if (r < 0.35) {
       a.coffee = [...a.coffee.filter((c) => now - c < 600), now];
       send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 9, Math.PI);
       // Il se sert : la tasse apparaît dans sa main à la machine, et le suit jusqu'à son poste.

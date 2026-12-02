@@ -16,6 +16,7 @@ type P = { name: string; email: string | null } | null;
 const APP: Record<string, string> = {
   ceo: "Fil d'infos",
   conseil_business: "Jeu de course",
+  conseil_web: "Messages",
   chercheur: "Maps",
   analyste: "Lecteur de sites",
   commercial: "Envoi",
@@ -138,6 +139,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
           <div className="min-h-0 flex-1 overflow-hidden">
             {who.id === "ceo" ? <CeoApp /> : null}
             {who.id === "conseil_business" ? <RaceApp /> : null}
+            {who.id === "conseil_web" ? <ChatApp /> : null}
             {who.id === "chercheur" ? <MapsApp /> : null}
             {who.id === "analyste" ? <ReaderApp /> : null}
             {who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
@@ -418,7 +420,7 @@ function OutboxApp({ name }: { name: string }) {
 // Noah : boîte de réception
 // ---------------------------------------------------------------------------
 
-type InboxData = { inbox: { id: string; subject: string; body: string; label: string | null; sent_at: string; prospect: (P & { id: string }) | null }[]; mailbox: string | null; status: string | null };
+type InboxData = { inbox: { id: string; subject: string; body: string; label: string | null; sent_at: string; prospect: (P & { id: string | null }) | null }[]; mailbox: string | null; status: string | null };
 
 const LABEL: Record<string, { text: string; tone: string }> = {
   interested: { text: "Intéressé", tone: "bg-[var(--green)]/15 text-glow" },
@@ -427,6 +429,7 @@ const LABEL: Record<string, { text: string; tone: string }> = {
   stop: { text: "Stop", tone: "bg-fill text-danger" },
   auto_reply: { text: "Réponse auto", tone: "bg-fill text-faint" },
   other: { text: "Autre", tone: "bg-fill text-muted" },
+  direct: { text: "E-mail", tone: "bg-[color-mix(in_srgb,var(--brand)_14%,transparent)] text-[var(--brand)]" },
 };
 
 function InboxApp() {
@@ -713,4 +716,120 @@ function RaceApp() {
     return () => cancelAnimationFrame(raf);
   }, []);
   return <canvas ref={ref} className="block size-full" aria-label="Partie de jeu de course en cours" />;
+}
+
+// ---------------------------------------------------------------------------
+// Prab : sa messagerie, toujours ouverte sur la conversation avec Babe (elle vit au Royaume-Uni)
+// ---------------------------------------------------------------------------
+
+type Msg = { me: boolean; text: string };
+const BABE: Msg[] = [
+  { me: false, text: "Morning love, did you sleep well?" },
+  { me: true, text: "Like a baby. Missed you though" },
+  { me: false, text: "It's raining again in London, obviously" },
+  { me: true, text: "Sunny here. Come and steal some of it" },
+  { me: false, text: "I booked the train for the 18th!" },
+  { me: true, text: "No way. Best news of the week" },
+  { me: false, text: "Don't work too hard ok?" },
+  { me: true, text: "Florian is walking around with a whip, I have no choice" },
+  { me: false, text: "Hahaha tell him I said hi" },
+  { me: true, text: "Absolutely not" },
+  { me: false, text: "What are you having for lunch?" },
+  { me: true, text: "Big table with the team. Salma brought cake" },
+  { me: false, text: "Save me a piece" },
+  { me: true, text: "Already hidden in my drawer" },
+  { me: false, text: "This is why I love you" },
+  { me: true, text: "Call you tonight?" },
+  { me: false, text: "Yes, 8pm my time. Love you" },
+  { me: true, text: "Love you more" },
+];
+const CHATS = [
+  { name: "Babe", last: "", time: "" },
+  { name: "Maman", last: "Tu manges bien au moins ?", time: "11:02" },
+  { name: "Cousins", last: "Ce week-end on fait quoi ?", time: "10:47" },
+  { name: "Équipe Cantia", last: "Léa : 14 nouvelles entreprises", time: "10:31" },
+  { name: "Enzo", last: "Viens jouer à la pause", time: "09:58" },
+  { name: "Karthik", last: "Match demain soir ?", time: "hier" },
+];
+
+function ChatApp() {
+  const [count, setCount] = useState(6);
+  const [typing, setTyping] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Un nouveau message toutes les quelques secondes, précédé de « écrit… », puis la conversation recommence.
+    let t1 = 0;
+    let t2 = 0;
+    const next = () => {
+      setTyping(true);
+      t1 = window.setTimeout(() => {
+        setTyping(false);
+        setCount((c) => (c >= BABE.length ? 4 : c + 1));
+        t2 = window.setTimeout(next, 3500 + Math.random() * 3000);
+      }, 1800);
+    };
+    t2 = window.setTimeout(next, 2500);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, []);
+  useEffect(() => {
+    // Défile la conversation (pas la page) jusqu'au dernier message.
+    const box = end.current?.parentElement?.parentElement;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [count, typing]);
+  const shown = BABE.slice(0, count);
+  const now = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(new Date());
+  const nextFromMe = BABE[count % BABE.length]?.me;
+  return (
+    <div className="grid h-full grid-cols-1 sm:grid-cols-[220px_1fr]">
+      <aside className="hidden min-h-0 flex-col border-r border-border bg-surface sm:flex">
+        <p className="px-3 py-2.5 text-[13px] font-semibold">Discussions</p>
+        <ul className="min-h-0 flex-1 overflow-y-auto">
+          {CHATS.map((c, i) => (
+            <li key={c.name} className={cn("flex items-center gap-2.5 px-3 py-2", i === 0 && "bg-fill")}>
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#25a35a] text-[13px] font-semibold text-white">{c.name[0]}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1">
+                  <p className="truncate text-[13px] font-medium">{c.name}</p>
+                  <span className="shrink-0 text-[10px] text-faint">{i === 0 ? now : c.time}</span>
+                </div>
+                <p className="truncate text-[11px] text-muted">{i === 0 ? shown.at(-1)?.text : c.last}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <section className="flex min-h-0 flex-col bg-[#efe9e1] dark:bg-[#15191c]">
+        <div className="flex items-center gap-2.5 bg-[#1f7a4c] px-3 py-2 text-white">
+          <span className="grid size-8 place-items-center rounded-full bg-white/20 text-[13px] font-semibold">B</span>
+          <div>
+            <p className="text-[13px] font-semibold">Babe</p>
+            <p className="text-[10px] text-white/75">{typing && !nextFromMe ? "écrit…" : "en ligne · Londres"}</p>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <div className="flex flex-col gap-1.5">
+            {shown.map((m, i) => (
+              <div key={i} className={cn("max-w-[78%] rounded-[12px] px-2.5 py-1.5 text-[12px] leading-snug shadow-[0_1px_1px_rgb(0_0_0/0.08)]", m.me ? "self-end bg-[#d6f5c9] text-[#14301c]" : "self-start bg-white text-[#1d1d1f]")}>
+                {m.text}
+              </div>
+            ))}
+            {typing ? (
+              <div className={cn("flex gap-1 rounded-[12px] px-3 py-2 shadow-[0_1px_1px_rgb(0_0_0/0.08)]", nextFromMe ? "self-end bg-[#d6f5c9]" : "self-start bg-white")}>
+                {[0, 1, 2].map((d) => (
+                  <span key={d} className="size-1.5 animate-bounce rounded-full bg-[#8a8f94]" style={{ animationDelay: `${d * 150}ms` }} />
+                ))}
+              </div>
+            ) : null}
+            <div ref={end} />
+          </div>
+        </div>
+        <div className="flex items-center gap-2 border-t border-black/5 bg-surface px-3 py-2">
+          <span className="flex-1 rounded-full bg-fill px-3 py-1.5 text-[12px] text-faint">{typing && nextFromMe ? "Prab écrit…" : "Message"}</span>
+        </div>
+      </section>
+    </div>
+  );
 }

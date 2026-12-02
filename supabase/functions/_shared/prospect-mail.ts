@@ -86,7 +86,7 @@ export async function sendMail(
   }
 }
 
-export type Incoming = { uid: number; messageId: string | null; inReplyTo: string | null; references: string[]; from: string; subject: string; text: string; bounce: boolean };
+export type Incoming = { uid: number; messageId: string | null; inReplyTo: string | null; references: string[]; from: string; fromName: string | null; subject: string; text: string; bounce: boolean };
 
 /** Messages reçus depuis le dernier passage (au plus 40), du plus ancien au plus récent. */
 export async function fetchReplies(box: MailBox, sinceUid: number | null): Promise<{ messages: Incoming[]; lastUid: number | null }> {
@@ -107,6 +107,7 @@ export async function fetchReplies(box: MailBox, sinceUid: number | null): Promi
         if (msg.uid <= sinceUid || !msg.source) continue;
         const parsed = await simpleParser(msg.source as Uint8Array);
         const from = (parsed.from?.value?.[0]?.address ?? "").toLowerCase();
+        const fromName = parsed.from?.value?.[0]?.name || null;
         const refs = parsed.references ? (Array.isArray(parsed.references) ? parsed.references : [parsed.references]) : [];
         const subject = parsed.subject ?? "";
         messages.push({
@@ -115,6 +116,7 @@ export async function fetchReplies(box: MailBox, sinceUid: number | null): Promi
           inReplyTo: (parsed.inReplyTo as string | undefined) ?? null,
           references: refs,
           from,
+          fromName,
           subject,
           text: stripQuoted(parsed.text ?? ""),
           bounce: /mailer-daemon|postmaster/i.test(from) || /undeliver|delivery status|non remis|unzustellbar|zustellung|returned mail|failure notice/i.test(subject),

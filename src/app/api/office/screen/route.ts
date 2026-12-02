@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { listBusinesses } from "@/lib/data";
+import { callEdgeFunction } from "@/lib/edge";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -115,11 +116,24 @@ async function screen(req: Request) {
   }
 
   if (agent === "courrier") {
-    const [inbox, settings] = await Promise.all([
+    // Écran ouvert : la boîte est relue au plus toutes les 30 secondes, pour voir un e-mail quasi en direct.
+    const { data: st } = await db.from("prospect_settings").select("mail_status, inbox_checked_at").eq("business_id", id).maybeSingle();
+    if (st?.mail_status === "connected" && (!st.inbox_checked_at || Date.now() - new Date(st.inbox_checked_at).getTime() > 30_000)) {
+      await db.from("prospect_settings").update({ inbox_checked_at: new Date().toISOString() }).eq("business_id", id);
+      await callEdgeFunction("prospect", { action: "run", step: "inbox", business_id: id }, 20_000);
+    }
+    const [inbox, direct, settings] = await Promise.all([
       db.from("prospect_messages").select("id, subject, body, label, sent_at, prospect:prospects(id, name, email)").eq("business_id", id).eq("direction", "in").order("sent_at", { ascending: false }).limit(25),
+      db.from("inbox_messages").select("id, subject, body, received_at, from_email, from_name").eq("business_id", id).order("received_at", { ascending: false }).limit(25),
       db.from("prospect_settings").select("mail_email, mail_status").eq("business_id", id).maybeSingle(),
     ]);
-    return NextResponse.json({ inbox: inbox.data ?? [], mailbox: settings.data?.mail_email ?? null, status: settings.data?.mail_status ?? null }, { headers });
+    const all = [
+      ...(inbox.data ?? []),
+      ...(direct.data ?? []).map((m) => ({ id: m.id, subject: m.subject, body: m.body, label: "direct", sent_at: m.received_at, prospect: { id: null, name: m.from_name || m.from_email, email: m.from_email } })),
+    ]
+      .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))
+      .slice(0, 30);
+    return NextResponse.json({ inbox: all, mailbox: settings.data?.mail_email ?? null, status: settings.data?.mail_status ?? null }, { headers });
   }
 
   if (agent === "community") {

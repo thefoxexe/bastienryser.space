@@ -218,7 +218,27 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
       const { data } = await db.from("prospects").select("id").eq("business_id", s.business_id).eq("email", m.from).limit(1).maybeSingle();
       prospectId = data?.id ?? null;
     }
-    if (!prospectId) continue;
+    if (!prospectId) {
+      // Pas un prospect (par exemple un e-mail de Bastien) : gardé dans la boîte de Noah, sans IA.
+      const { error } = await db.from("inbox_messages").insert({
+        business_id: s.business_id,
+        message_id: m.messageId,
+        from_email: m.from,
+        from_name: m.fromName,
+        subject: m.subject.slice(0, 300),
+        body: m.text.slice(0, 20000),
+      });
+      if (!error) {
+        handled++;
+        await log(db, "courrier", s.business_id, `E-mail de ${m.fromName || m.from} : « ${m.subject.slice(0, 120) || "sans objet"} »`);
+      }
+      continue;
+    }
+    // Déjà enregistré (boîte relue) : on ne le traite pas deux fois.
+    if (m.messageId) {
+      const { count: dup } = await db.from("prospect_messages").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).eq("message_id", m.messageId);
+      if (dup) continue;
+    }
     const { data: prospect } = await db.from("prospects").select("id, business_id, name, email, domain, status").eq("id", prospectId).single();
     if (!prospect) continue;
     if (!sent) {
@@ -266,7 +286,7 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
       await logActivity(db, { business_id: s.business_id, kind: "prospect.reply", message: `${prospect.name} : ${verdict.resume}` });
     }
   }
-  if (lastUid !== s.imap_last_uid) await db.from("prospect_settings").update({ imap_last_uid: lastUid }).eq("business_id", s.business_id);
+  await db.from("prospect_settings").update({ imap_last_uid: lastUid, inbox_checked_at: new Date().toISOString() }).eq("business_id", s.business_id);
   return handled;
 }
 
