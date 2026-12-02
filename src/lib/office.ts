@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { DEFAULT_SCHEDULE, describeSchedule, onDuty, type Schedule } from "@/lib/schedule";
+import { backAt, DEFAULT_SCHEDULE, describeSchedule, onDuty, presenceOf, type Presence, type Schedule } from "@/lib/schedule";
 
 /**
  * L'équipe du bureau : les cinq agents qui travaillent vraiment (prospection et réseaux sociaux),
@@ -20,6 +20,8 @@ export type Agent = {
   /** Emploi du temps et présence à son poste en ce moment. */
   schedule: Schedule;
   onDuty: boolean;
+  /** Dans le bureau 3D : à son poste, à table (pause de midi) ou absent (soir, nuit, jours non travaillés). */
+  presence: Presence;
   status: AgentStatus;
   /** Ce qu'il fait en ce moment, ou pourquoi il ne fait rien. */
   today: string;
@@ -160,10 +162,11 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
 
-  const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled" | "schedule" | "onDuty">): Agent => {
+  const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled" | "schedule" | "onDuty" | "presence">): Agent => {
     const on = isOn(id);
     const schedule = schedules.get(id) ?? DEFAULT_SCHEDULE;
     const duty = onDuty(schedule);
+    const presence = presenceOf(schedule);
     return {
       id,
       ...AGENT_META[id],
@@ -171,10 +174,17 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
       enabled: on,
       schedule,
       onDuty: duty,
+      presence,
       ...rest,
       // Hors de ses horaires, il ne travaille pas (et ne coûte rien).
       status: !on || !duty ? "off" : rest.status,
-      today: !on ? "Éteint depuis la page Équipe" : !duty ? `Hors horaires (${describeSchedule(schedule)})` : rest.today,
+      today: !on
+        ? "Éteint depuis la page Équipe"
+        : presence === "lunch"
+          ? `Pause de midi · reprend ${backAt(schedule)}`
+          : !duty
+            ? `Pas au bureau · revient ${backAt(schedule)} (${describeSchedule(schedule)})`
+            : rest.today,
     };
   };
 

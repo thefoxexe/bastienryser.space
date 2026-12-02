@@ -4,14 +4,21 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
-export type EngineAgent = { id: string; name: string; color: string; status: "working" | "waiting" | "idle" | "alert" | "off" };
+export type EngineAgent = {
+  id: string;
+  name: string;
+  color: string;
+  status: "working" | "waiting" | "idle" | "alert" | "off";
+  /** À son poste, à table pour manger (pause de midi), ou pas au bureau (soir, nuit, jours non travaillés). */
+  presence?: "present" | "lunch" | "away";
+};
 export type ScreenData = { title?: string; allTimeLabel?: string; monthLabel?: string; allTime: string; month: string; mrr: string | null; kpis: { label: string; value: string }[]; spark: number[] };
 export type LabelPos = { id: string; x: number; y: number; visible: boolean };
 export type BoardData = { id: string; title: string; kpis: { label: string; value: string }[]; bars?: { label: string; value: number }[]; spark?: number[] };
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board"; id: string } | null;
 
-type Mode = "sit" | "walk" | "stand" | "talk";
+type Mode = "sit" | "walk" | "stand" | "talk" | "eat";
 type V2 = { x: number; z: number };
 
 // ---------------------------------------------------------------------------
@@ -32,6 +39,12 @@ const DESKS: Record<string, { x: number; z: number }> = {
 };
 const COFFEE = { x: 8.6, z: -5.2 };
 const TABLE = { x: -1.7, z: 1.3 };
+// Grande table : 8 places pour le repas de midi (position assise, regard vers le centre).
+const TABLE_RADIUS = 1.05;
+const LUNCH_SEATS = Array.from({ length: 8 }, (_, i) => {
+  const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+  return { a, chair: { x: TABLE.x + Math.sin(a) * 1.5, z: TABLE.z + Math.cos(a) * 1.5 }, seat: { x: TABLE.x + Math.sin(a) * 1.42, z: TABLE.z + Math.cos(a) * 1.42 }, yaw: a + Math.PI };
+});
 // Bureau des conseillers : x < -4 et z > -1, porte dans la paroi de droite.
 const ADVISORS_ROOM = { door: { x: -4, z: 0.3 } };
 const LOUNGE = { x: 8.2, z: 1.2 };
@@ -90,7 +103,9 @@ class Person {
   yaw = 0;
   path: V2[] = [];
   mode: Mode = "sit";
-  after: "sit" | "linger" = "sit";
+  after: "sit" | "linger" | "eat" = "sit";
+  presence: "present" | "lunch" | "away" = "present";
+  lunchSeat = 0;
   lingerUntil = 0;
   nextIdleAt = 0;
   faceYaw: number | null = null;
@@ -266,6 +281,22 @@ class Person {
         this.head.rotation.y = Math.sin(t * 0.5) * 0.35;
         lean = -0.06;
       }
+    } else if (this.mode === "eat") {
+      // À table : assis, la main droite porte la fourchette à la bouche, de temps en temps il lève la tête.
+      hipsY = 0.5;
+      for (const leg of [l, r]) {
+        leg.hip.rotation.x = -Math.PI / 2;
+        leg.knee.rotation.x = Math.PI / 2;
+      }
+      const bite = Math.max(0, Math.sin(t * 1.4));
+      al.shoulder.rotation.x = -0.7;
+      al.elbow.rotation.x = -0.8;
+      ar.shoulder.rotation.x = -0.7 - bite * 0.55;
+      ar.elbow.rotation.x = -0.8 - bite * 1.1;
+      ar.shoulder.rotation.z = bite * 0.25;
+      this.head.rotation.x = 0.18 - bite * 0.12;
+      this.head.rotation.y = Math.sin(t * 0.35) * 0.4 * (1 - bite);
+      lean = 0.05;
     } else if (this.mode === "talk") {
       al.shoulder.rotation.x = -0.3 + Math.sin(t * 3) * 0.25;
       al.elbow.rotation.x = -0.9;
@@ -831,18 +862,33 @@ export function createOffice(
     world.add(ch);
   }
   // Table de réunion, café, coin détente, tableau blanc
-  const table = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.06, 40), new THREE.MeshStandardMaterial({ color: p.deskTop, roughness: 0.4 }));
+  const table = new THREE.Mesh(new THREE.CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS, 0.06, 48), new THREE.MeshStandardMaterial({ color: p.deskTop, roughness: 0.4 }));
   table.position.set(TABLE.x, 0.74, TABLE.z);
   table.castShadow = true;
   const tableFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.35, 0.72, 16), frameMat);
   tableFoot.position.set(TABLE.x, 0.36, TABLE.z);
   world.add(table, tableFoot);
-  for (let i = 0; i < 4; i++) {
+  // Une assiette par place, posée seulement quand quelqu'un mange là.
+  const plates: THREE.Group[] = [];
+  const FOOD = [0xd9a441, 0x7fae5a, 0xc8553d, 0xe8c37a, 0x9b6b43, 0x6fa36b, 0xd7834f, 0xb9c26a];
+  for (const [i, s] of LUNCH_SEATS.entries()) {
     const c = chair(p.chair);
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    c.position.set(TABLE.x + Math.sin(a) * 1.35, 0, TABLE.z + Math.cos(a) * 1.35);
-    c.rotation.y = a + Math.PI;
+    c.position.set(s.chair.x, 0, s.chair.z);
+    c.rotation.y = s.yaw;
     world.add(c);
+    const plate = new THREE.Group();
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.025, 24), new THREE.MeshStandardMaterial({ color: 0xf7f5f0, roughness: 0.35 }));
+    const food = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: FOOD[i], roughness: 0.8 }));
+    food.scale.set(1, 0.55, 1);
+    food.position.y = 0.012;
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.11, 12), new THREE.MeshStandardMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.55, roughness: 0.1 }));
+    glass.position.set(0.2, 0.055, -0.08);
+    plate.add(dish, food, glass);
+    plate.position.set(TABLE.x + Math.sin(s.a) * 0.72, 0.785, TABLE.z + Math.cos(s.a) * 0.72);
+    plate.rotation.y = s.yaw;
+    plate.visible = false;
+    plates.push(plate);
+    world.add(plate);
   }
   const coffee = box(0.7, 1.15, 0.55, 0x2b2e33, 0.06, 0.35);
   coffee.position.set(COFFEE.x + 0.6, 0.58, COFFEE.z - 0.9);
@@ -921,31 +967,73 @@ export function createOffice(
     list.forEach((a, i) => {
       if (!DESKS[a.id]) return;
       let person = people.get(a.id);
+      const presence = a.presence ?? "present";
+      let fresh = false;
       if (!person) {
         person = new Person(a.id, new THREE.Color(a.color).getHex(), SKINS[(i + 1) % SKINS.length], HAIRS[(i + 2) % HAIRS.length], seatOf(a.id));
         person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
+        person.lunchSeat = i % LUNCH_SEATS.length;
         scene.add(person.root);
         people.set(a.id, person);
+        fresh = true;
       }
       person.status = a.status;
+      if (fresh || presence !== person.presence) setPresence(person, presence, fresh);
       const scr = deskScreens.get(a.id);
       if (scr) {
-        const on = a.status === "working" || a.status === "alert";
-        scr.emissive.setHex(a.status === "alert" ? 0xff4d4d : on ? 0x58e08f : a.status === "off" ? 0x000000 : 0x3a5f88);
-        scr.emissiveIntensity = on ? 1.5 : 0.6;
+        const on = presence === "present" && (a.status === "working" || a.status === "alert");
+        // Absent : écran en veille (noir). À table : écran de veille sombre.
+        scr.emissive.setHex(presence === "away" ? 0x000000 : presence === "lunch" ? 0x14202c : a.status === "alert" ? 0xff4d4d : on ? 0x58e08f : a.status === "off" ? 0x000000 : 0x3a5f88);
+        scr.emissiveIntensity = presence !== "present" ? 0.25 : on ? 1.5 : 0.6;
       }
     });
   }
+
+  const lunchSpot = (person: Person) => LUNCH_SEATS[person.lunchSeat];
+
+  /** Arrivée, départ et repas : le personnage se déplace (ou apparaît / disparaît) selon son emploi du temps. */
+  function setPresence(person: Person, presence: Person["presence"], instant: boolean) {
+    const before = person.presence;
+    person.presence = presence;
+    plates[person.lunchSeat].visible = false;
+    person.onArrive = null;
+    if (presence === "away") {
+      // Pas au bureau : il n'est simplement pas là.
+      person.root.visible = false;
+      person.path = [];
+      person.mode = "sit";
+      person.pos = seatOf(person.id);
+      person.yaw = 0;
+      return;
+    }
+    person.root.visible = true;
+    if (before === "away" || instant || reduced) {
+      // Il arrive directement à sa place (poste ou table).
+      const spot = presence === "lunch" ? lunchSpot(person) : null;
+      person.path = [];
+      person.pos = spot ? { ...spot.seat } : seatOf(person.id);
+      person.yaw = spot ? spot.yaw : 0;
+      person.mode = spot ? "eat" : "sit";
+      if (spot) plates[person.lunchSeat].visible = true;
+      return;
+    }
+    // Il se lève et va à table (ou revient de table), pas tous à la même seconde.
+    window.setTimeout(() => {
+      if (person.presence !== presence) return;
+      if (presence === "lunch") send(person, lunchSpot(person).seat, "eat");
+      else send(person, seatOf(person.id), "sit");
+    }, Math.random() * 6000);
+  }
   syncAgents(init.agents);
 
-  const send = (person: Person, to: V2, after: Person["after"], linger = 0, faceYaw: number | null = null) => {
+  function send(person: Person, to: V2, after: Person["after"], linger = 0, faceYaw: number | null = null) {
     if (reduced) return;
     person.path = route(person.pos, to);
     person.after = after;
     person.lingerUntil = linger;
     person.faceYaw = faceYaw;
     person.mode = "walk";
-  };
+  }
 
   let chatCb: ((id: string, text: string | null) => void) | null = null;
   const say = (id: string, text: string, ms: number) => {
@@ -955,7 +1043,7 @@ export function createOffice(
 
   // Vie de bureau : café, réunion à deux, détente — seulement pour ceux qui n'ont rien à faire.
   function life(now: number) {
-    const free = [...people.values()].filter((x) => x.id !== "ceo" && (x.status === "idle" || x.status === "waiting") && x.mode === "sit" && now > x.nextIdleAt);
+    const free = [...people.values()].filter((x) => x.id !== "ceo" && x.presence === "present" && (x.status === "idle" || x.status === "waiting") && x.mode === "sit" && now > x.nextIdleAt);
     if (!free.length) return;
     const a = free[Math.floor(Math.random() * free.length)];
     a.nextIdleAt = now + 30 + Math.random() * 40;
@@ -963,8 +1051,8 @@ export function createOffice(
     const r = Math.random();
     if (partner && r < 0.45) {
       partner.nextIdleAt = a.nextIdleAt;
-      send(a, { x: TABLE.x - 0.85, z: TABLE.z + 0.75 }, "linger", 11, Math.PI * 0.75);
-      send(partner, { x: TABLE.x + 0.85, z: TABLE.z + 0.75 }, "linger", 11, -Math.PI * 0.75);
+      send(a, { x: TABLE.x - 0.6, z: TABLE.z + 2.1 }, "linger", 11, Math.PI / 2);
+      send(partner, { x: TABLE.x + 0.6, z: TABLE.z + 2.1 }, "linger", 11, -Math.PI / 2);
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
     } else if (r < 0.8) {
       send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 7, Math.PI);
@@ -1018,7 +1106,7 @@ export function createOffice(
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects([...[...people.values()].flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh)], false);
+    const hits = raycaster.intersectObjects([...[...people.values()].filter((x) => x.root.visible).flatMap((x) => x.pickables), ...[...boards.values()].map((b) => b.mesh)], false);
     const hit = hits[0]?.object;
     const agent = hit?.userData.agent as string | undefined;
     const board = hit?.userData.board as string | undefined;
@@ -1098,6 +1186,10 @@ export function createOffice(
           if (person.after === "sit") {
             person.mode = "sit";
             person.yaw = 0;
+          } else if (person.after === "eat") {
+            person.mode = "eat";
+            person.yaw = lunchSpot(person).yaw;
+            plates[person.lunchSeat].visible = true;
           } else {
             person.mode = person.faceYaw !== null && Math.random() < 0.7 ? "talk" : "stand";
             if (person.faceYaw !== null) person.yaw = person.faceYaw;
@@ -1111,7 +1203,8 @@ export function createOffice(
           }
         }
       } else if ((person.mode === "stand" || person.mode === "talk") && t > person.lingerUntil) {
-        send(person, person.id === "ceo" ? CEO.seat : seatOf(person.id), "sit");
+        if (person.presence === "lunch") send(person, lunchSpot(person).seat, "eat");
+        else send(person, person.id === "ceo" ? CEO.seat : seatOf(person.id), "sit");
       }
       person.root.position.set(person.pos.x, 0, person.pos.z);
       person.root.rotation.y = person.yaw;
@@ -1146,7 +1239,7 @@ export function createOffice(
       labelCb(
         [...people.values()].map((x) => {
           tmp.copy(x.headWorld).project(camera);
-          return { id: x.id, x: ((tmp.x + 1) / 2) * rect.w, y: ((1 - tmp.y) / 2) * rect.h, visible: tmp.z < 1 };
+          return { id: x.id, x: ((tmp.x + 1) / 2) * rect.w, y: ((1 - tmp.y) / 2) * rect.h, visible: tmp.z < 1 && x.root.visible };
         }),
       );
     }
@@ -1181,7 +1274,7 @@ export function createOffice(
     handoff: (from, to, text) => {
       const person = people.get(from);
       const other = people.get(to);
-      if (!person || person.mode !== "sit" || reduced) return;
+      if (!person || person.mode !== "sit" || person.presence !== "present" || (other && other.presence !== "present") || reduced) return;
       const target = visitOf(to);
       const otherPos = other ? other.pos : CEO.seat;
       // Il se tourne vers la personne à qui il apporte son travail.

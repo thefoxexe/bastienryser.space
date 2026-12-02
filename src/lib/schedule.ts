@@ -68,3 +68,31 @@ export function describeSchedule(s: Schedule) {
     days.length === 7 ? "tous les jours" : days.length && consecutive && days.length > 2 ? `${DAY_SHORT[days[0] - 1]}–${DAY_SHORT[days.at(-1)! - 1]}` : days.map((d) => DAY_SHORT[d - 1]).join(", ") || "aucun jour";
   return `${span}, ${s.start}–${s.end}${s.pause ? `, pause ${s.pause.start}–${s.pause.end}` : ""}`;
 }
+
+export type Presence = "present" | "lunch" | "away";
+
+/** Où est l'agent en ce moment : à son poste, à table pour manger (pause de midi), ou pas au bureau. */
+export function presenceOf(s: Schedule | null | undefined, d = new Date()): Presence {
+  const sch = s ?? DEFAULT_SCHEDULE;
+  const { day, minute } = zurichClock(d);
+  const inPause = !!sch.pause && minute >= minutes(sch.pause.start) && minute < minutes(sch.pause.end);
+  if (sch.always) return inPause ? "lunch" : "present";
+  const workday = sch.days.includes(day);
+  const inHours = minute >= minutes(sch.start) && minute < minutes(sch.end);
+  if (!workday || !inHours) return "away";
+  return inPause ? "lunch" : "present";
+}
+
+const DAY_LONG = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+
+/** « à 13:00 », « demain à 08:00 », « lundi à 08:00 » : quand l'agent revient. */
+export function backAt(s: Schedule, d = new Date()) {
+  const { day, minute } = zurichClock(d);
+  if (s.pause && minute >= minutes(s.pause.start) && minute < minutes(s.pause.end)) return `à ${s.pause.end}`;
+  if (s.days.includes(day) && minute < minutes(s.start)) return `à ${s.start}`;
+  for (let i = 1; i <= 7; i++) {
+    const next = ((day - 1 + i) % 7) + 1;
+    if (s.days.includes(next)) return `${i === 1 ? "demain" : DAY_LONG[next - 1]} à ${s.start}`;
+  }
+  return "";
+}

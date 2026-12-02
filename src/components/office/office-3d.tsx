@@ -38,6 +38,15 @@ function deliveryFor(agent: string, text: string): string | null {
   return null;
 }
 
+/** Ce qui se passe dans le bureau, en quelques mots (au travail, pause de midi, bureau fermé). */
+function teamLine(agents: Agent[], fallback: string) {
+  const working = agents.filter((a) => a.presence === "present" && a.status === "working").length;
+  if (working) return `${working} agent${working > 1 ? "s" : ""} au travail`;
+  if (agents.some((a) => a.presence === "present")) return fallback;
+  if (agents.some((a) => a.presence === "lunch")) return "Pause de midi : l'équipe mange";
+  return "Bureau fermé : l'équipe n'est pas là";
+}
+
 function isDark() {
   const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   const m = bg.match(/^#([0-9a-f]{6})$/i);
@@ -120,7 +129,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         if (disposed || !host.current) return;
         try {
           mounted = createOffice(host.current, {
-            agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })),
+            agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })),
             screen: screenData(money, initial),
             dark: isDark(),
             boards,
@@ -169,7 +178,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         if (!res.ok) return;
         const next = (await res.json()) as OfficeState;
         const eng = engine.current;
-        eng?.setAgents(next.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })));
+        eng?.setAgents(next.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })));
         eng?.setScreen(screenData(money, next));
         eng?.setBoards([prospectionBoard(next.stats)]);
         for (const a of next.agents) {
@@ -195,7 +204,6 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   const byId = new Map(state.agents.map((a) => [a.id, a]));
   const pickedAgent: Agent | null = picked && picked !== "ceo" ? (byId.get(picked as Agent["id"]) ?? null) : null;
   const pickedLabel = picked ? labels.find((l) => l.id === picked) : null;
-  const working = state.agents.filter((a) => a.status === "working").length;
 
   return (
     <section className="overflow-hidden rounded-[22px] bg-surface shadow-card">
@@ -205,7 +213,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           <div>
             <h2 className="text-[17px] font-semibold">Le bureau</h2>
             <p className="text-[12px] text-muted">
-              {working ? `${working} agent${working > 1 ? "s" : ""} au travail` : "Calme pour le moment"} · en direct · clique sur un écran pour zoomer
+              {teamLine(state.agents, "Calme pour le moment")} · en direct · clique sur un écran pour zoomer
             </p>
           </div>
           <Link href="/equipe" className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
@@ -347,7 +355,7 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
       if (disposed || !host.current) return;
       try {
         mounted = createOffice(host.current, {
-          agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })),
+          agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status, presence: a.presence })),
           screen: screenData(money, initial),
           dark: isDark(),
           boards,
@@ -366,7 +374,6 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
     // Aperçu figé à l'ouverture de la page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const working = initial.agents.filter((a) => a.status === "working").length;
   return (
     <Link href={href} className="group relative block min-h-[260px] overflow-hidden rounded-[22px] bg-surface shadow-card">
       <div ref={host} className="pointer-events-none absolute inset-0" />
@@ -378,7 +385,7 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
       <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-black/70 to-transparent p-4 pt-12 text-white">
         <div>
           <p className="text-[15px] font-semibold">Bureau {brand.name}</p>
-          <p className="text-[12px] text-white/75">{working ? `${working} agent${working > 1 ? "s" : ""} au travail` : "L'équipe est là"}</p>
+          <p className="text-[12px] text-white/75">{teamLine(initial.agents, "L'équipe est là")}</p>
         </div>
         <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[12px] font-medium backdrop-blur transition group-hover:bg-white/25">
           Entrer <ArrowUpRight className="size-3.5" />
