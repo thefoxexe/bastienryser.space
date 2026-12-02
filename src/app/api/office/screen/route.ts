@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-const AGENTS = ["chercheur", "analyste", "commercial", "courrier", "community", "conseil_web", "conseil_business"] as const;
+const AGENTS = ["ceo", "chercheur", "analyste", "commercial", "courrier", "community", "conseil_web", "conseil_business"] as const;
 type AgentId = (typeof AGENTS)[number];
 
 /** Ce qu'affiche l'ordinateur d'un agent dans le bureau 3D : ses vraies données, relues toutes les quelques secondes. */
@@ -19,6 +19,41 @@ export async function GET(req: Request) {
   const db = await createClient();
   const id = biz.id;
   const headers = { "Cache-Control": "no-store" };
+
+  if (agent === "ceo") {
+    // Ce que l'équipe apporte au CEO : réponses triées, e-mails à valider, nouveaux clients, avis des conseillers.
+    const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const [feed, team, toReview, interested, settings] = await Promise.all([
+      db
+        .from("agent_logs")
+        .select("id, agent, level, message, created_at")
+        .gte("created_at", since)
+        .order("created_at", { ascending: false })
+        .limit(300),
+      db.from("agents").select("id, name"),
+      db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", id).eq("status", "to_review"),
+      db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", id).eq("status", "interested"),
+      db.from("prospect_settings").select("next_send_at").eq("business_id", id).maybeSingle(),
+    ]);
+    return NextResponse.json(
+      {
+        feed: (feed.data ?? [])
+          .filter(
+            (l) =>
+              l.level === "error" ||
+              l.agent === "courrier" ||
+              l.agent.startsWith("conseil") ||
+              (l.agent === "commercial" && /valider|client/i.test(l.message)),
+          )
+          .slice(0, 40),
+        names: Object.fromEntries((team.data ?? []).filter((a) => a.name).map((a) => [a.id, a.name])),
+        toReview: toReview.count ?? 0,
+        interested: interested.count ?? 0,
+        nextSendAt: settings.data?.next_send_at ?? null,
+      },
+      { headers },
+    );
+  }
 
   if (agent === "chercheur") {
     const [searches, places, settings] = await Promise.all([

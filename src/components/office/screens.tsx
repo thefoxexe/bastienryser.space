@@ -14,6 +14,7 @@ export type ScreenBrand = { name: string; color: string; wordmarkUrl?: string | 
 type P = { name: string; email: string | null } | null;
 
 const APP: Record<string, string> = {
+  ceo: "Fil d'infos",
   chercheur: "Maps",
   analyste: "Lecteur de sites",
   commercial: "Envoi",
@@ -121,7 +122,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
               <span className="tabular hidden pr-1 text-[11px] text-white/55 sm:block">
                 {new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(now)}
               </span>
-              {prospectionHref && who.id !== "community" && !who.id.startsWith("conseil") ? (
+              {prospectionHref && who.id !== "community" && who.id !== "ceo" && !who.id.startsWith("conseil") ? (
                 <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-white/70 hover:bg-white/10 hover:text-white sm:inline-flex">
                   Ouvrir <ArrowUpRight className="size-3" />
                 </Link>
@@ -133,6 +134,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
           </div>
           <div className="h-[3px] shrink-0 bg-[var(--brand)]" />
           <div className="min-h-0 flex-1 overflow-hidden">
+            {who.id === "ceo" ? <CeoApp /> : null}
             {who.id === "chercheur" ? <MapsApp /> : null}
             {who.id === "analyste" ? <ReaderApp /> : null}
             {who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
@@ -534,6 +536,72 @@ function NotesApp({ agent, name }: { agent: string; name: string }) {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bastien (CEO) : le fil des infos que l'équipe lui apporte
+// ---------------------------------------------------------------------------
+
+type CeoData = {
+  feed: { id: number; agent: string; level: string; message: string; created_at: string }[];
+  names: Record<string, string>;
+  toReview: number;
+  interested: number;
+  nextSendAt: string | null;
+};
+
+const TEAM_COLOR: Record<string, string> = {
+  chercheur: "#5b8def",
+  analyste: "#8b6fd6",
+  commercial: "#e0864f",
+  courrier: "#3fb59a",
+  community: "#d9669b",
+  conseil_web: "#c9a23c",
+  conseil_business: "#4aa3c7",
+};
+const TEAM_NAME: Record<string, string> = { chercheur: "Léa", analyste: "Marc", commercial: "Salma", courrier: "Noah", community: "Emma", conseil_web: "Prab", conseil_business: "Enzo" };
+
+function CeoApp() {
+  const { data, error } = useScreen<CeoData>("ceo");
+  const now = useNow();
+  const fresh = useFresh((data?.feed ?? []).map((f) => String(f.id)));
+  if (!data) return <Loading error={error} />;
+  const next = data.nextSendAt ? new Date(data.nextSendAt).getTime() - now : null;
+  const tiles = [
+    { label: "À valider", value: String(data.toReview) },
+    { label: "Prospects intéressés", value: String(data.interested) },
+    { label: "Prochain e-mail", value: next === null ? "—" : next > 0 ? countdown(next) : "maintenant" },
+  ];
+  return (
+    <div className="flex h-full flex-col">
+      <div className="grid grid-cols-3 gap-2 border-b border-border p-3">
+        {tiles.map((t) => (
+          <div key={t.label} className="rounded-[10px] bg-fill px-3 py-2">
+            <p className="text-[10px] text-muted">{t.label}</p>
+            <p className="tabular truncate text-[16px] font-semibold">{t.value}</p>
+          </div>
+        ))}
+      </div>
+      <p className="px-3 pt-2.5 text-[12px] font-semibold">Ce que l&apos;équipe t&apos;apporte</p>
+      <ul className="min-h-0 flex-1 overflow-y-auto">
+        {data.feed.map((f) => (
+          <li key={f.id} className={cn("flex gap-2.5 border-b border-border px-3 py-2.5 transition-colors duration-700", fresh.has(String(f.id)) && "bg-[var(--green)]/10")}>
+            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white" style={{ background: TEAM_COLOR[f.agent] ?? "#888" }}>
+              {(data.names[f.agent] ?? TEAM_NAME[f.agent] ?? "?")[0]}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[12px] font-semibold">{data.names[f.agent] ?? TEAM_NAME[f.agent] ?? f.agent}</p>
+                <span className="shrink-0 text-[10px] text-faint">{hour(f.created_at, true)}</span>
+              </div>
+              <p className={cn("text-[12px]", f.level === "error" ? "text-danger" : "text-muted")}>{f.message}</p>
+            </div>
+          </li>
+        ))}
+        {!data.feed.length ? <Empty>Rien de nouveau pour l&apos;instant. Quand l&apos;équipe a quelque chose pour toi, ça arrive ici.</Empty> : null}
+      </ul>
     </div>
   );
 }

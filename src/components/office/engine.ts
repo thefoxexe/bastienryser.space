@@ -1352,8 +1352,9 @@ export function createOffice(
   const ceoDesk = desk(p, true);
   ceoDesk.group.position.set(CEO.desk.x, 0, CEO.desk.z);
   world.add(ceoDesk.group);
-  ceoDesk.screen.emissive.setHex(0x6fb8ff);
-  ceoDesk.screen.emissiveIntensity = 1.2;
+  // Son poste aussi est aux couleurs de l'entreprise ; un clic ouvre le fil des infos qu'on lui apporte.
+  ceoDesk.screen.emissive.setHex(0xffffff);
+  ceoDesk.screen.emissiveIntensity = 0.9;
   const ceoChair = chair(0x1b1b1d);
   ceoChair.position.set(CEO.seat.x, 0, CEO.seat.z - 0.1);
   world.add(ceoChair);
@@ -1384,6 +1385,11 @@ export function createOffice(
     ch.position.set(d.x, 0, d.z - 0.92);
     world.add(ch);
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
+  }
+  deskScreens.set("ceo", ceoDesk.screen);
+  for (const m of ceoDesk.pick) {
+    m.userData.desk = "ceo";
+    deskPicks.push(m);
   }
   applyWall();
   // Table de réunion, café, coin détente, tableau blanc
@@ -1492,7 +1498,8 @@ export function createOffice(
   // Personnages
   const people = new Map<string, Person>();
   const ceo = new Person("ceo", 0x24272c, SKINS[0], HAIRS[0], CEO.seat, { suit: true });
-  ceo.status = "working";
+  // Le CEO ne fait rien de spécial : il est là, regarde son écran et reçoit les infos.
+  ceo.status = "idle";
   ceo.root.rotation.y = 0;
   scene.add(ceo.root);
   people.set("ceo", ceo);
