@@ -43,8 +43,7 @@ type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard
 const LOOKS: Record<string, Look> = {
   chercheur: { skin: 0xf2d2b6, hair: 0x6b4423, female: true },
   analyste: { skin: 0xf0c9a5, hair: 0x3b2a1e },
-  // D'après sa photo : peau claire, blond foncé tiré derrière les oreilles, pull noir, collier doré.
-  commercial: { skin: 0xf6d6c2, hair: 0xb8915c, female: true, eyes: 0x5b86b8, cloth: 0x18181a, necklace: true, tucked: true },
+  commercial: { skin: 0xf6dcc4, hair: 0xe6c674, female: true, eyes: 0x3d7bd9 },
   courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
   community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
   conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
@@ -240,7 +239,7 @@ class Person {
     skin: number,
     hair: number,
     seat: V2,
-    opts: { tucked?: boolean; necklace?: boolean; suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
+    opts: { mullet?: boolean; tucked?: boolean; necklace?: boolean; suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
   ) {
     this.pos = { ...seat };
     const mat = (c: number, r = 0.75) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
@@ -330,11 +329,51 @@ class Person {
         this.head.add(lock);
       }
     }
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(opts.eyes ? 0.022 : 0.018, 10, 8), mat(opts.eyes ?? 0x1a1a1a, 0.3));
-      eye.position.set(side * 0.06, 0.12, 0.155);
-      this.head.add(eye);
+    if (opts.mullet) {
+      // Mulet : court sur le dessus, long dans la nuque.
+      const back = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.3, 0.11, 3, 0.05), hairM);
+      back.position.set(0, -0.07, -0.13);
+      back.rotation.x = 0.12;
+      back.castShadow = true;
+      const top = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.07, 0.2, 2, 0.035), hairM);
+      top.position.set(0, 0.255, 0.02);
+      top.rotation.x = -0.2;
+      this.head.add(back, top);
     }
+    // Visage : yeux (blanc, iris, pupille, reflet), sourcils, nez, oreilles, sourire.
+    const browColor = new THREE.Color(hair).multiplyScalar(0.75).getHex();
+    for (const side of [-1, 1]) {
+      const white = new THREE.Mesh(new THREE.SphereGeometry(0.03, 14, 10), mat(0xfbfaf7, 0.35));
+      white.scale.set(1, 1, 0.55);
+      white.position.set(side * 0.062, 0.12, 0.142);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.019, 12, 10), mat(opts.eyes ?? 0x4a3426, 0.25));
+      iris.scale.set(1, 1, 0.5);
+      iris.position.set(side * 0.062, 0.118, 0.155);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), mat(0x0b0b0c, 0.2));
+      pupil.position.set(side * 0.062, 0.118, 0.162);
+      const shine = new THREE.Mesh(new THREE.SphereGeometry(0.004, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      shine.position.set(side * 0.062 + 0.007, 0.126, 0.166);
+      const brow = new THREE.Mesh(new RoundedBoxGeometry(0.062, 0.014, 0.02, 2, 0.006), mat(browColor, 0.9));
+      brow.position.set(side * 0.064, 0.172, 0.152);
+      brow.rotation.z = side * -0.12;
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), skinM);
+      ear.scale.set(0.45, 1, 0.75);
+      ear.position.set(side * 0.168, 0.1, 0);
+      this.head.add(white, iris, pupil, shine, brow, ear);
+      if (opts.female) {
+        const blush = new THREE.Mesh(new THREE.CircleGeometry(0.022, 14), new THREE.MeshBasicMaterial({ color: 0xff8a8a, transparent: true, opacity: 0.28 }));
+        blush.position.set(side * 0.095, 0.075, 0.152);
+        blush.rotation.y = side * 0.5;
+        this.head.add(blush);
+      }
+    }
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), mat(new THREE.Color(skin).multiplyScalar(0.94).getHex(), 0.6));
+    nose.scale.set(0.9, 1.1, 0.9);
+    nose.position.set(0, 0.088, 0.164);
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.006, 6, 16, Math.PI), mat(0x8e3f3b, 0.5));
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, 0.05, 0.158);
+    this.head.add(nose, smile);
     if (opts.necklace) {
       // Fine chaîne dorée et petit médaillon sur le pull.
       const gold = new THREE.MeshStandardMaterial({ color: 0xd8b25a, roughness: 0.25, metalness: 0.9 });
@@ -1458,8 +1497,8 @@ export function createOffice(
   people.set("ceo", ceo);
 
   // Florian, le tyran originel : il ne travaille pas, il surveille.
-  // D'après sa photo : peau claire, cheveux châtain clair en bataille, yeux bleu-gris, moustache rousse, t-shirt noir.
-  const florian = new Person("florian", 0x1c1c1f, 0xf1c6ab, 0x9a7448, { x: 2, z: AISLE_Z }, { eyes: 0x7f9db3, fringe: true, mustache: 0xb8693a, stubble: 0x9a6a48 });
+  // Florian : mulet blond presque blanc, yeux bleus, moustache rousse, t-shirt noir.
+  const florian = new Person("florian", 0x1c1c1f, 0xf1c6ab, 0xeee6d2, { x: 2, z: AISLE_Z }, { eyes: 0x3f86d9, mullet: true, mustache: 0xb8693a, stubble: 0x9a6a48 });
   florian.tyrant = true;
   florian.root.scale.setScalar(1.06);
   florian.root.visible = false;
@@ -1492,6 +1531,7 @@ export function createOffice(
   scene.add(florian.root);
   people.set("florian", florian);
 
+  const names = new Map<string, string>();
   // Places des canapés (qui est assis où).
   const sofaTaken = new Array<Person | null>(SOFA_SEATS.length).fill(null);
   const leaveSofa = (x: Person) => {
@@ -1593,6 +1633,7 @@ export function createOffice(
 
   function syncAgents(list: EngineAgent[]) {
     list.forEach((a, i) => {
+      names.set(a.id, a.name);
       if (!DESKS[a.id]) return;
       let person = people.get(a.id);
       const presence = a.presence ?? "present";
@@ -1724,6 +1765,46 @@ export function createOffice(
   };
 
   // Vie de bureau : café, réunion à deux, détente — seulement pour ceux qui n'ont rien à faire.
+  // Remises de travail en attente : partent quand l'expéditeur et le destinataire sont tous deux à leur poste.
+  const deliveries: { from: string; to: string; text?: string; until: number }[] = [];
+  const atDesk = (x: Person) => x.root.visible && x.presence === "present" && x.mode === "sit" && !x.queued && Math.hypot(x.pos.x - seatOf(x.id).x, x.pos.z - seatOf(x.id).z) < 0.3;
+  let lastDelivery = 0;
+  function deliver(now: number) {
+    if (now - lastDelivery < 1) return;
+    lastDelivery = now;
+    for (let i = deliveries.length - 1; i >= 0; i--) {
+      const d = deliveries[i];
+      const person = people.get(d.from);
+      const other = people.get(d.to);
+      if (!person || !other || now > d.until || other.presence === "away" || person.presence === "away") {
+        deliveries.splice(i, 1);
+        continue;
+      }
+      if (!atDesk(person) || !atDesk(other)) continue;
+      deliveries.splice(i, 1);
+      const target = visitOf(d.to);
+      const face = Math.atan2(other.pos.x - target.x, other.pos.z - target.z);
+      send(person, target, "linger", 8, face);
+      person.onArrive = () => {
+        // Arrivé : s'il est parti entre-temps, il repassera plus tard.
+        if (!atDesk(other)) {
+          chatCb?.(d.from, `${names.get(d.to) ?? "Il"} n'est plus là, je repasse.`);
+          window.setTimeout(() => chatCb?.(d.from, null), 2500);
+          person.lingerUntil = 0;
+          deliveries.push({ ...d, until: performance.now() / 1000 + 120 });
+          return;
+        }
+        other.attention = { x: target.x, z: target.z, until: performance.now() / 1000 + 7 };
+        if (d.text) chatCb?.(d.from, d.text);
+        window.setTimeout(() => chatCb?.(d.from, null), 4200);
+        window.setTimeout(() => {
+          chatCb?.(d.to, "Bien reçu, je m'en occupe.");
+          window.setTimeout(() => chatCb?.(d.to, null), 3200);
+        }, 4400);
+      };
+    }
+  }
+
   function life(now: number) {
     const team = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian" && x.root.visible && x.presence === "present" && !x.queued);
     // Rien à faire (ou éteint) : il va se poser au canapé ; du travail : il revient à son poste.
@@ -2087,6 +2168,7 @@ export function createOffice(
 
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
+    deliver(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {
         const target = person.path[0];
@@ -2210,22 +2292,20 @@ export function createOffice(
     handoff: (from, to, text) => {
       const person = people.get(from);
       const other = people.get(to);
-      if (!person || person.mode !== "sit" || !person.root.visible || person.presence !== "present" || (other && other.presence !== "present") || reduced) return;
-      if (to === "ceo") return joinCeoLine(person, text);
-      const target = visitOf(to);
-      const otherPos = other ? other.pos : CEO.seat;
-      // Il se tourne vers la personne à qui il apporte son travail.
-      const face = Math.atan2(otherPos.x - target.x, otherPos.z - target.z);
-      send(person, target, "linger", 8, face);
-      person.onArrive = () => {
-        if (other) other.attention = { x: target.x, z: target.z, until: performance.now() / 1000 + 7 };
-        if (text) chatCb?.(from, text);
-        window.setTimeout(() => chatCb?.(from, null), 4200);
-        window.setTimeout(() => {
-          chatCb?.(to, to === "ceo" ? "Merci, je regarde !" : "Bien reçu, je m'en occupe.");
-          window.setTimeout(() => chatCb?.(to, null), 3200);
-        }, 4400);
-      };
+      if (!person || !person.root.visible || person.presence !== "present" || reduced) return;
+      if (to === "ceo") {
+        if (person.mode === "sit") joinCeoLine(person, text);
+        return;
+      }
+      if (!other || !other.root.visible || other.presence !== "present") return;
+      // Le collègue se repose au canapé : il a du travail, il retourne à son poste.
+      if (other.mode === "relax") {
+        leaveSofa(other);
+        other.nextIdleAt = performance.now() / 1000 + 90;
+        send(other, seatOf(other.id), "sit");
+      }
+      // On n'apporte son travail qu'à quelqu'un assis à son poste : sinon on attend (2 minutes au plus).
+      if (!deliveries.some((d) => d.from === from && d.to === to)) deliveries.push({ from, to, text, until: performance.now() / 1000 + 120 });
     },
     onLabels: (cb) => (labelCb = cb),
     onPick: (cb) => (pickCb = cb),
