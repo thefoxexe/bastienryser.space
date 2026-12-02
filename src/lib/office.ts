@@ -100,7 +100,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     emails30,
   ] = await Promise.all([
     supabase.from("agents").select("id, enabled, name, schedule"),
-    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls, next_send_at").eq("enabled", true),
+    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls, next_send_at, daily_limit").eq("enabled", true),
     Promise.all((Object.keys(AGENT_META) as AgentId[]).map(lastLog)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "new")),
@@ -134,6 +134,10 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   const calls = settings.reduce((a, s) => a + (s.places_month === month.slice(0, 7) ? (s.places_calls ?? 0) : 0), 0);
   const callsToday = settings.reduce((a, s) => a + (s.places_day === month ? (s.places_day_calls ?? 0) : 0), 0);
   const [lea, marc, sofia, noah, emma] = logs;
+  // Réserve pleine : 5 jours d'envois devant soi, Léa ne cherche plus (voir la fonction prospect).
+  const dailyLimit = settings.reduce((a, x) => a + Number(x.daily_limit ?? 15), 0) || 15;
+  const stockFull = pendingRead + qualified >= dailyLimit * 5;
+  const readyFull = qualified >= dailyLimit * 3;
   const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
   const nextIso = settings.map((x) => x.next_send_at as string | null).filter(Boolean).sort()[0] ?? null;
@@ -167,21 +171,29 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
 
   const agents: Agent[] = [
     agent("chercheur", {
-      status: !prospecting || !placesReady ? "off" : lea?.level === "error" && recent(lea.created_at) ? "alert" : calls >= 900 ? "idle" : "working",
+      status: !prospecting || !placesReady ? "off" : lea?.level === "error" && recent(lea.created_at) ? "alert" : calls >= 900 || stockFull ? "idle" : "working",
       today: !prospecting
         ? "Attend l'activation de la prospection"
         : !placesReady
           ? "Attend la clé Google Maps"
           : calls >= 900
             ? "Quota gratuit du mois atteint : reprend le 1er"
+            : stockFull
+              ? `Réserve pleine (${pendingRead + qualified} entreprises en attente) : reprend quand il en faut`
             : `${plural(found24, "entreprise trouvée", "entreprises trouvées")} en 24 h · ${callsToday} recherche${callsToday > 1 ? "s" : ""} aujourd'hui · ${calls}/900 ce mois`,
       lastAt: lea?.created_at ?? null,
       href: `${href}/recherches`,
       handoff: "analyste",
     }),
     agent("analyste", {
-      status: !prospecting ? "off" : pendingRead > 0 ? "working" : "idle",
-      today: !prospecting ? "En pause" : pendingRead ? `${pendingRead} site${pendingRead > 1 ? "s" : ""} à lire · ${qualified} entreprise${qualified > 1 ? "s" : ""} prête${qualified > 1 ? "s" : ""}` : `File vide · ${qualified} entreprises prêtes pour la commerciale`,
+      status: !prospecting ? "off" : pendingRead > 0 && !readyFull ? "working" : "idle",
+      today: !prospecting
+        ? "En pause"
+        : readyFull
+          ? `${qualified} entreprises prêtes pour Salma : il attend qu'elle en ait besoin`
+          : pendingRead
+            ? `${pendingRead} site${pendingRead > 1 ? "s" : ""} à lire · ${qualified} entreprise${qualified > 1 ? "s" : ""} prête${qualified > 1 ? "s" : ""}`
+            : `File vide · ${qualified} entreprises prêtes pour la commerciale`,
       lastAt: marc?.created_at ?? null,
       href,
       handoff: "commercial",

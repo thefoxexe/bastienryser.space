@@ -103,6 +103,8 @@ type Lang = "fr" | "de" | "it";
  * On s'arrête avant, pour que la prospection ne coûte jamais rien.
  */
 const PLACES_MONTHLY_CAP = 900;
+/** Réserve visée : de quoi envoyer pendant 5 jours. Au-delà, la recherche s'arrête d'elle-même. */
+const STOCK_DAYS = 5;
 
 /** Temps maximum d'un passage (la fonction est coupée vers 150 s). */
 const BUDGET_MS = 110_000;
@@ -478,6 +480,10 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
     await log(db, "chercheur", s.business_id, `Liste de recherches préparée : ${n} métiers × villes.`);
   }
 
+  // Réserve suffisante (5 jours d'envois devant soi) : Léa ne cherche pas, pour ne pas accumuler des données inutiles.
+  const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "qualified"]);
+  if (!manual && (stock ?? 0) >= s.daily_limit * STOCK_DAYS) return 0;
+
   // Budget : 900 recherches par mois (part gratuite de Google).
   const day = zurich().day;
   const month = day.slice(0, 7);
@@ -557,7 +563,10 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
 // ---------------------------------------------------------------------------
 
 /** Analyste (gratuit) : lit le site, trouve l'e-mail, garde un extrait pour le commercial. */
-async function readSites(db: SupabaseClient, s: Settings, customers: string[], deadline: number, max: number) {
+async function readSites(db: SupabaseClient, s: Settings, customers: string[], deadline: number, max: number, manual = false) {
+  // Assez d'entreprises prêtes pour Salma (3 jours d'envois) : Marc attend.
+  const { count: ready } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).eq("status", "qualified");
+  if (!manual && (ready ?? 0) >= s.daily_limit * 3) return 0;
   const { data: list } = await db
     .from("prospects")
     .select("id, name, website, domain")
@@ -728,7 +737,7 @@ async function tick(db: SupabaseClient, s: Settings, only?: string) {
       }
     }
   }
-  if (on.has("analyste") && (!only || only === "analyse")) report.qualified = await readSites(db, s, customers, deadline - 40_000, only ? 12 : 6);
+  if (on.has("analyste") && (!only || only === "analyse")) report.qualified = await readSites(db, s, customers, deadline - 40_000, only ? 12 : 6, manual);
   if (on.has("commercial") && (!only || only === "analyse" || only === "write")) report.drafted = await writeSequences(db, s, deadline, only ? 6 : 3);
 
   // Journal : on garde 30 jours.
