@@ -132,6 +132,10 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
       window.removeEventListener("keydown", onKey);
     };
   }, []);
+  // En plein écran, la caméra recule pour montrer tout le bureau.
+  useEffect(() => {
+    engine.current?.setRoomy(full);
+  }, [full]);
   const toggleFull = () => {
     const el = stage.current;
     if (!el) return;

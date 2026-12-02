@@ -1033,6 +1033,8 @@ function brandTexture(brand: Brand, logo: HTMLImageElement | null, wordmark: HTM
 
 export type OfficeEngine = {
   setAgents: (agents: EngineAgent[]) => void;
+  /** Plein écran : la caméra recule pour montrer tout le bureau d'un coup. */
+  setRoomy: (roomy: boolean) => void;
   setScreen: (data: ScreenData) => void;
   setBoards: (boards: BoardData[]) => void;
   /** Zoom sur un tableau (null = vue d'ensemble). */
@@ -2274,6 +2276,20 @@ export function createOffice(
 
   return {
     setAgents: syncAgents,
+    setRoomy: (roomy) => {
+      if (preview) return;
+      const dir = camera.position.clone().sub(controls.target);
+      const dist = roomy ? 25 : 18.4;
+      controls.maxDistance = roomy ? 28 : 24;
+      // Après un zoom sur un tableau, on revient à la vue d'ensemble avant de reculer.
+      if (focused) {
+        focused = null;
+        controls.enabled = true;
+        camera.position.copy(home.pos);
+        controls.target.copy(home.target);
+      }
+      animateTo(controls.target.clone().add(dir.setLength(dist)), controls.target.clone());
+    },
     setScreen: (data) => {
       screenTex.dispose();
       screenTex = bigScreenTexture(data, dark);
