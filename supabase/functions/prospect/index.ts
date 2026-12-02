@@ -515,6 +515,10 @@ async function writeSequences(db: SupabaseClient, s: Settings, deadline: number,
     .order("reviews", { ascending: false, nullsFirst: false })
     .order("created_at")
     .limit(need);
+  // Lien du site de l'entreprise (cantia.ch) : glissé dans l'e-mail pour donner envie d'aller voir.
+  const { data: biz } = await db.from("businesses").select("websites").eq("id", s.business_id).maybeSingle();
+  const raw = ((biz?.websites as string[] | null) ?? [])[0] ?? null;
+  const ourSite = raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : null;
   let drafted = 0;
   for (const p of list ?? []) {
     if (Date.now() > deadline) break;
@@ -525,6 +529,7 @@ async function writeSequences(db: SupabaseClient, s: Settings, deadline: number,
         knowledge: s.knowledge,
         signature: s.signature,
         senderName: s.mail_from_name || "",
+        ourSite,
         followups: Math.min(2, s.followup_days.length),
         company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
         siteText: p.site_text ?? "",

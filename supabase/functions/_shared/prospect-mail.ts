@@ -137,11 +137,22 @@ const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
  * Version HTML d'un e-mail : le texte tel quel (paragraphes), la signature HTML de l'utilisateur,
  * puis la ligne de désinscription en petit. Mise en page sobre, comme un e-mail écrit à la main.
  */
+/** Adresses de site écrites dans le texte (https://cantia.ch, cantia.ch/…) rendues cliquables. */
+function linkify(escaped: string) {
+  return escaped.replace(/\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<]*)?)/gi, (m, url: string, offset: number, all: string) => {
+    if (all[offset - 1] === "@" || /@/.test(url)) return m;
+    const clean = url.replace(/[.,;:!?)]+$/, "");
+    const tail = url.slice(clean.length);
+    const href = clean.startsWith("http") ? clean : `https://${clean}`;
+    return `<a href="${href}" style="color:#1d1d1f">${clean}</a>${tail}`;
+  });
+}
+
 export function htmlEmail(body: string, signatureHtml: string, stop: { label: string; url: string } | null) {
   const paragraphs = body
     .trim()
     .split(/\n{2,}/)
-    .map((para) => `<p style="margin:0 0 14px">${esc(para).replace(/\n/g, "<br>")}</p>`)
+    .map((para) => `<p style="margin:0 0 14px">${linkify(esc(para)).replace(/\n/g, "<br>")}</p>`)
     .join("");
   const unsub = stop
     ? `<p style="margin:22px 0 0;font-size:11px;color:#8a8f94"><a href="${esc(stop.url)}" style="color:#8a8f94">${esc(stop.label.replace(/\s*:\s*$/, ""))}</a></p>`
