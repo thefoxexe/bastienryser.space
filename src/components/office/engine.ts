@@ -38,6 +38,15 @@ const DESKS: Record<string, { x: number; z: number }> = {
   conseil_business: { x: -5.7, z: 2.4 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
+// File d'attente devant le bureau du CEO : un seul parle à la fois, les autres attendent derrière.
+const CEO_QUEUE: V2[] = [
+  { x: -7.2, z: -3.55 },
+  { x: -6.45, z: -3.05 },
+  { x: -5.75, z: -2.65 },
+  { x: -5.3, z: -1.6 },
+  { x: -4.5, z: -1.6 },
+  { x: -3.6, z: -1.6 },
+];
 // Entrée principale : porte dans le mur du fond, entre le bureau du CEO et Léa.
 const DOOR = { x: -2.9, w: 1.2 };
 const DOOR_IN = { x: DOOR.x, z: -6.4 };
@@ -132,6 +141,8 @@ class Person {
   /** Heures de ses dernières pauses café (Florian les compte). */
   coffee: number[] = [];
   lastWhip = 0;
+  /** Dans la file devant le CEO (Florian le laisse tranquille). */
+  queued = false;
   presence: "present" | "lunch" | "away" = "present";
   lunchSeat = 0;
   lingerUntil = 0;
@@ -353,11 +364,12 @@ class Person {
     }
     if (this.tyrant && this.mode !== "sit" && this.mode !== "eat") {
       // Mains jointes dans le dos (le bras droit tient le fouet quand il frappe).
-      const arms = this.mode === "whip" ? [al] : [al, ar];
-      for (const a of arms) {
-        const side = a === al ? 1 : -1;
-        a.shoulder.rotation.set(0.45, 0, side * 0.32);
-        a.elbow.rotation.set(0.95, 0, 0);
+      // Main gauche dans le dos ; la droite tient le fouet enroulé le long du corps.
+      al.shoulder.rotation.set(0.45, 0, 0.32);
+      al.elbow.rotation.set(0.95, 0, 0);
+      if (this.mode !== "whip") {
+        ar.shoulder.rotation.set(this.mode === "walk" ? Math.sin(t * 7) * 0.12 : 0.05, 0, -0.08);
+        ar.elbow.rotation.set(-0.35, 0, 0);
       }
       if (this.mode !== "whip") this.head.rotation.y = this.mode === "walk" ? 0 : Math.sin(t * 0.6) * 0.5;
     }
@@ -1229,8 +1241,14 @@ export function createOffice(
       new THREE.Vector3(0, -1.05, 1.15),
     ]);
     const lash = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 6), leather);
-    whip.add(handle, lash);
-    whip.visible = false;
+    lash.name = "lash";
+    lash.visible = false;
+    // Enroulé à la main quand il se promène, déroulé quand il frappe.
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 8, 24), leather);
+    coil.name = "coil";
+    coil.position.set(0, -0.5, 0.04);
+    coil.rotation.y = Math.PI / 2;
+    whip.add(handle, lash, coil);
     florian.arms[1].elbow.add(whip);
     florian.whip = whip;
   }
@@ -1362,6 +1380,7 @@ export function createOffice(
     person.presence = presence;
     const token = ++person.token;
     const g = CAR_OF[person.id];
+    if (person.queued) leaveLine(person);
     plates[person.lunchSeat].visible = false;
     person.onArrive = null;
     person.onLeave = null;
@@ -1512,7 +1531,6 @@ export function createOffice(
     if (!open && florian.root.visible && florian.after !== "leave") {
       // Plus personne : il s'en va lui aussi.
       florianBusy = false;
-      florian.whip!.visible = false;
       florian.path = [...route(florian.pos, DOOR_IN), DOOR_OUT, { x: DOOR.x, z: BACK_WALK_Z }, WALK_FROM];
       florian.after = "leave";
       florian.mode = "walk";
@@ -1537,7 +1555,7 @@ export function createOffice(
     if (!open || florianBusy || florian.mode === "walk" || florian.mode === "whip" || now < florian.lingerUntil) return;
 
     // À son poste ou à traîner (café, détente) : tous inspectables, sauf ceux qui marchent ou mangent.
-    const seated = team.filter((x) => x.root.visible && x.presence === "present" && (x.mode === "sit" || x.mode === "stand" || x.mode === "talk"));
+    const seated = team.filter((x) => x.root.visible && !x.queued && x.presence === "present" && (x.mode === "sit" || x.mode === "stand" || x.mode === "talk"));
     const slackers = seated.filter(lazy);
     if (!seated.length || Math.random() < 0.25) {
       const spot = PATROL[Math.floor(Math.random() * PATROL.length)];
@@ -1576,7 +1594,8 @@ export function createOffice(
           // Il sort le fouet.
           const t0 = performance.now() / 1000;
           florian.mode = "whip";
-          florian.whip!.visible = true;
+          florian.whip!.getObjectByName("lash")!.visible = true;
+          florian.whip!.getObjectByName("coil")!.visible = false;
           chatCb?.("florian", BARK[Math.floor(Math.random() * BARK.length)]);
           const tick = window.setInterval(() => {
             const k = (performance.now() / 1000 - t0) / 1.6;
@@ -1587,7 +1606,8 @@ export function createOffice(
             }
             if (k >= 1) {
               window.clearInterval(tick);
-              florian.whip!.visible = false;
+              florian.whip!.getObjectByName("lash")!.visible = false;
+              florian.whip!.getObjectByName("coil")!.visible = true;
               florian.mode = "stand";
               florian.lingerUntil = performance.now() / 1000 + 2;
               florianBusy = false;
@@ -1611,6 +1631,64 @@ export function createOffice(
         }
       }, 1800);
     };
+  }
+
+  // File devant le CEO : chacun attend son tour et donne son info, l'un après l'autre.
+  const ceoLine: { person: Person; text?: string }[] = [];
+  const faceCeo = (spot: V2) => Math.atan2(CEO.seat.x - spot.x, CEO.seat.z - spot.z);
+  const spotAt = (i: number) => CEO_QUEUE[Math.min(i, CEO_QUEUE.length - 1)];
+  function moveInLine(i: number, joining = false) {
+    const entry = ceoLine[i];
+    const spot = spotAt(i);
+    const p = entry.person;
+    const face = i === 0 ? faceCeo(spot) : Math.atan2(CEO_QUEUE[Math.max(0, i - 1)].x - spot.x, CEO_QUEUE[Math.max(0, i - 1)].z - spot.z);
+    if (!joining && Math.hypot(p.pos.x - spot.x, p.pos.z - spot.z) < 0.05 && p.mode !== "walk") {
+      // Déjà à sa place (bout de file) : rien à faire, sauf parler s'il est en tête.
+      if (i === 0) speak(entry);
+      return;
+    }
+    send(p, spot, "linger", Number.POSITIVE_INFINITY, face);
+    // Dans la file, on avance tout droit d'une place à la suivante (pas de détour par l'allée).
+    if (!joining) p.path = [spot];
+    entry.person.onArrive = () => {
+      entry.person.mode = "stand";
+      if (ceoLine[0] === entry) speak(entry);
+    };
+  }
+  function speak(entry: { person: Person; text?: string }) {
+    const p = entry.person;
+    p.mode = "talk";
+    ceo.attention = { x: p.pos.x, z: p.pos.z, until: performance.now() / 1000 + 8 };
+    if (entry.text) chatCb?.(p.id, entry.text);
+    window.setTimeout(() => chatCb?.(p.id, null), 4200);
+    window.setTimeout(() => {
+      chatCb?.("ceo", "Merci, je regarde !");
+      window.setTimeout(() => chatCb?.("ceo", null), 3000);
+    }, 4400);
+    window.setTimeout(() => {
+      // Il retourne à son poste ; le suivant avance.
+      const at = ceoLine.indexOf(entry);
+      if (at < 0) return;
+      ceoLine.splice(at, 1);
+      p.queued = false;
+      p.lingerUntil = 0;
+      ceoLine.forEach((_, i) => moveInLine(i));
+    }, 7600);
+  }
+  function joinCeoLine(person: Person, text?: string) {
+    if (person.queued) return;
+    person.queued = true;
+    ceoLine.push({ person, text });
+    moveInLine(ceoLine.length - 1, true);
+  }
+  /** Quitte la file (pause de midi, fin de journée) : ceux de derrière avancent. */
+  function leaveLine(person: Person) {
+    const i = ceoLine.findIndex((e) => e.person === person);
+    if (i < 0) return;
+    ceoLine.splice(i, 1);
+    person.queued = false;
+    person.onArrive = null;
+    ceoLine.forEach((_, j) => j >= i && moveInLine(j));
   }
 
   // Interaction : survol et clic sur un personnage
@@ -1838,6 +1916,7 @@ export function createOffice(
       const person = people.get(from);
       const other = people.get(to);
       if (!person || person.mode !== "sit" || !person.root.visible || person.presence !== "present" || (other && other.presence !== "present") || reduced) return;
+      if (to === "ceo") return joinCeoLine(person, text);
       const target = visitOf(to);
       const otherPos = other ? other.pos : CEO.seat;
       // Il se tourne vers la personne à qui il apporte son travail.

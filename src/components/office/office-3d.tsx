@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Loader2, Settings2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Settings2, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -95,6 +95,30 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   const [chat, setChat] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  // Plein écran : vrai plein écran du navigateur, ou à défaut (iPhone) la scène étendue à toute la fenêtre.
+  const stage = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFull(!!document.fullscreenElement && document.fullscreenElement === stage.current);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    document.addEventListener("fullscreenchange", onChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  const toggleFull = () => {
+    const el = stage.current;
+    if (!el) return;
+    if (full) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setFull(false);
+      return;
+    }
+    setFull(true);
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  };
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -222,7 +246,15 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         </div>
       </div>
 
-      <div className="relative h-[440px] sm:h-[520px]">
+      <div ref={stage} className={cn(full ? "fixed inset-0 z-[100] h-[100dvh] w-screen bg-bg" : "relative h-[440px] sm:h-[520px]")}>
+        <button
+          type="button"
+          onClick={toggleFull}
+          className="absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-3 py-1.5 text-[12px] font-medium shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur hover:bg-surface"
+          aria-label={full ? "Quitter le plein écran" : "Plein écran"}
+        >
+          {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />} {full ? "Quitter" : "Plein écran"}
+        </button>
         <div ref={host} className="absolute inset-0" />
         {!ready && !failed ? (
           <div className="absolute inset-0 grid place-items-center text-muted">
@@ -250,7 +282,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         {labels.map((l) => {
           if (!l.visible || focused) return null;
           const a = l.id === "ceo" || l.id === "florian" ? null : byId.get(l.id as Agent["id"]);
-          const tag = l.id === "florian" ? "Florian · le tyran" : "Bastien · CEO";
+          const tag = l.id === "florian" ? "Florian" : "Bastien · CEO";
           const text = chat[l.id];
           return (
             <div

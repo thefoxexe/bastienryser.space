@@ -604,9 +604,15 @@ async function tick(db: SupabaseClient, s: Settings, only?: string) {
   if (box && on.has("courrier") && (!only || only === "inbox")) {
     try {
       report.replies = await processInbox(db, s, box);
-    } catch (e) {
-      report.inbox_error = e instanceof Error ? e.message : "Lecture impossible";
-      await log(db, "courrier", s.business_id, `Lecture de la boîte impossible : ${report.inbox_error}`, "error");
+    } catch {
+      // Le serveur coupe parfois la connexion (« Unexpected close ») : un second essai avant de signaler un problème.
+      await new Promise((r) => setTimeout(r, 3000));
+      try {
+        report.replies = await processInbox(db, s, box);
+      } catch (e) {
+        report.inbox_error = e instanceof Error ? e.message : "Lecture impossible";
+        await log(db, "courrier", s.business_id, `Lecture de la boîte impossible : ${report.inbox_error}`, "error");
+      }
     }
   }
   if (box && on.has("commercial") && (!only || only === "send")) report.sent = await sendDue(db, s, box, manual, schedules.get("commercial") ?? DEFAULT_SCHEDULE);
