@@ -12,8 +12,9 @@ import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Prospection" };
 
-const FILTERS: { value: string; label: string; statuses?: ProspectStatus[] }[] = [
+const FILTERS: { value: string; label: string; statuses?: ProspectStatus[]; segment?: "fiduciaire" }[] = [
   { value: "tous", label: "Tous" },
+  { value: "fiduciaires", label: "Fiduciaires", segment: "fiduciaire" },
   { value: "reponses", label: "Réponses", statuses: ["replied", "interested"] },
   { value: "contactes", label: "Contactés", statuses: ["contacted"] },
   { value: "valides", label: "En file", statuses: ["approved"] },
@@ -36,15 +37,18 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const business = await getBusiness(slug);
   const base = `/b/${business.slug}/prospection`;
-  const filter = FILTERS.find((f) => f.value === query.filtre) ?? FILTERS[0];
+  const filter = FILTERS.find((f) => f.value === query.filtre) ?? (query.segment === "fiduciaire" ? FILTERS[1] : FILTERS[0]);
   const [settings, stats, queue, prospects] = await Promise.all([
     prospectSettings(business.id),
     pipelineStats(business.id),
     reviewQueue(business.id),
-    listProspects(business.id, filter.statuses ?? ["new", "approved", "contacted", "replied", "interested", "not_interested", "unsubscribed", "bounced", "skipped", "not_relevant", "customer", "error"], 150),
+    listProspects(business.id, filter.statuses ?? ["new", "approved", "contacted", "replied", "interested", "not_interested", "unsubscribed", "bounced", "skipped", "not_relevant", "customer", "error"], 150, filter.segment),
   ]);
 
-  const salma = ((await (await createClient()).from("agents").select("name").eq("id", "commercial").maybeSingle()).data?.name as string | undefined) ?? "Salma";
+  const { data: team } = await (await createClient()).from("agents").select("id, name").in("id", ["commercial", "fiduciaire"]);
+  const nameOf = (id: string, fallback: string) => ((team ?? []).find((a) => a.id === id)?.name as string | undefined) ?? fallback;
+  const salma = nameOf("commercial", "Salma");
+  const chloe = nameOf("fiduciaire", "Chloé");
   const missing = [
     !settings.places_connected ? "la clé Google Maps" : null,
     settings.mail_status !== "connected" ? "la boîte mail d'envoi" : null,
@@ -71,6 +75,17 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
       <Card>
         <NextSendTimer at={settings.enabled ? settings.next_send_at : null} sentToday={stats.sentToday} limit={settings.daily_limit} ready={stats.ready} name={salma} />
       </Card>
+      {settings.fiduciary_daily_limit > 0 ? (
+        <Card>
+          <NextSendTimer
+            at={settings.enabled ? settings.fiduciary_next_send_at : null}
+            sentToday={stats.fidSentToday}
+            limit={settings.fiduciary_daily_limit}
+            ready={stats.fidReady}
+            name={`${chloe} (fiduciaires)`}
+          />
+        </Card>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Card className="p-4 sm:p-5">
@@ -134,7 +149,10 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
               <li key={p.id}>
                 <Link href={`${base}/${p.id}`} className="flex items-center gap-3 rounded-[12px] px-3 py-2.5 transition hover:bg-fill">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] font-medium">{p.name}</span>
+                    <span className="flex items-center gap-2 truncate text-[14px] font-medium">
+                      <span className="truncate">{p.name}</span>
+                      {p.segment === "fiduciaire" ? <Badge>Fiduciaire</Badge> : null}
+                    </span>
                     <span className="block truncate text-[12px] text-muted">{[p.category, p.city, p.email].filter(Boolean).join(" · ")}</span>
                   </span>
                   <span className="hidden text-[12px] text-muted sm:inline">{p.last_contact_at ? formatDateTime(p.last_contact_at) : ""}</span>

@@ -79,7 +79,10 @@ export function ReviewCard({ prospect, messages, slug, followupDays }: { prospec
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[16px] font-semibold">{prospect.name}</h3>
+            <h3 className="flex items-center gap-2 text-[16px] font-semibold">
+              {prospect.name}
+              {prospect.segment === "fiduciaire" ? <span className="rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium text-muted">Fiduciaire · Chloé</span> : null}
+            </h3>
             <span className="rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium text-muted">{LANG_LABEL[prospect.language]}</span>
             {prospect.score !== null ? <span className="tabular rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium">{prospect.score}/100</span> : null}
           </div>

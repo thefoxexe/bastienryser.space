@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-const AGENTS = ["ceo", "chercheur", "analyste", "commercial", "courrier", "community"] as const;
+const AGENTS = ["ceo", "chercheur", "analyste", "commercial", "courrier", "community", "fiduciaire"] as const;
 type AgentId = (typeof AGENTS)[number];
 
 /** Ce qu'affiche l'ordinateur d'un agent dans le bureau 3D : ses vraies données, relues toutes les quelques secondes. */
@@ -52,7 +52,7 @@ async function screen(req: Request) {
             (l) =>
               l.level === "error" ||
               l.agent === "courrier" ||
-              (l.agent === "commercial" && /valider|client/i.test(l.message)),
+              ((l.agent === "commercial" || l.agent === "fiduciaire") && /valider|client/i.test(l.message)),
           )
           .slice(0, 40),
         names: Object.fromEntries((team.data ?? []).filter((a) => a.name).map((a) => [a.id, a.name])),
@@ -98,21 +98,33 @@ async function screen(req: Request) {
     return NextResponse.json({ queue: queue.data ?? [], queueCount: queueCount.count ?? 0, done: done.data ?? [] }, { headers });
   }
 
-  if (agent === "commercial") {
-    const [settings, queue, review, sent] = await Promise.all([
-      db.from("prospect_settings").select("next_send_at, daily_limit, mail_email, mode").eq("business_id", id).maybeSingle(),
+  if (agent === "commercial" || agent === "fiduciaire") {
+    // Salma (artisans) et Chloé (fiduciaires) : même application d'envoi, chacune ses e-mails.
+    const segment = agent === "fiduciaire" ? "fiduciaire" : "metier";
+    const [settingsRes, queue, review, sent] = await Promise.all([
+      db.from("prospect_settings").select("next_send_at, daily_limit, fiduciary_next_send_at, fiduciary_daily_limit, mail_email, mode").eq("business_id", id).maybeSingle(),
       db
         .from("prospect_messages")
         .select("id, step, subject, scheduled_at, prospect:prospects(name, email)")
         .eq("business_id", id)
+        .eq("segment", segment)
         .eq("direction", "out")
         .eq("status", "approved")
         .order("scheduled_at", { ascending: true, nullsFirst: false })
         .limit(20),
-      db.from("prospect_messages").select("id, step, subject, body, prospect:prospects(name, email)").eq("business_id", id).eq("direction", "out").eq("status", "draft").eq("step", 0).order("created_at", { ascending: false }).limit(12),
-      db.from("prospect_messages").select("id, step, subject, sent_at, prospect:prospects(name, email)").eq("business_id", id).eq("direction", "out").eq("status", "sent").order("sent_at", { ascending: false }).limit(15),
+      db.from("prospect_messages").select("id, step, subject, body, prospect:prospects(name, email)").eq("business_id", id).eq("segment", segment).eq("direction", "out").eq("status", "draft").eq("step", 0).order("created_at", { ascending: false }).limit(12),
+      db.from("prospect_messages").select("id, step, subject, sent_at, prospect:prospects(name, email)").eq("business_id", id).eq("segment", segment).eq("direction", "out").eq("status", "sent").order("sent_at", { ascending: false }).limit(15),
     ]);
-    return NextResponse.json({ settings: settings.data, queue: queue.data ?? [], review: review.data ?? [], sent: sent.data ?? [] }, { headers });
+    const st = settingsRes.data;
+    const settings = st
+      ? {
+          next_send_at: segment === "fiduciaire" ? st.fiduciary_next_send_at : st.next_send_at,
+          daily_limit: segment === "fiduciaire" ? st.fiduciary_daily_limit : st.daily_limit,
+          mail_email: st.mail_email,
+          mode: st.mode,
+        }
+      : null;
+    return NextResponse.json({ settings, queue: queue.data ?? [], review: review.data ?? [], sent: sent.data ?? [] }, { headers });
   }
 
   if (agent === "courrier") {

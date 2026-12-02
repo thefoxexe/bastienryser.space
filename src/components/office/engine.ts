@@ -34,6 +34,8 @@ const DESKS: Record<string, { x: number; z: number }> = {
   commercial: { x: 4.6, z: -4.4 },
   courrier: { x: 1.5, z: 0.9 },
   community: { x: 4.6, z: 0.9 },
+  // Chloé (fiduciaires, mi-temps) : à l'avant de l'open space, derrière Noah.
+  fiduciaire: { x: 1.5, z: 3.6 },
   // Les deux conseillers, dans leur bureau vitré à l'avant gauche.
   conseil_web: { x: -8.3, z: 2.4 },
   conseil_business: { x: -5.7, z: 2.4 },
@@ -48,6 +50,8 @@ const LOOKS: Record<string, Look> = {
   commercial: { skin: 0xf6d6c2, hair: 0xc29a62, female: true, eyes: 0x3d7bd9, cloth: 0x18181a, necklace: true },
   courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
   community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
+  // Chloé : cheveux bruns, lunettes, veste bleu marine (le style fiduciaire).
+  fiduciaire: { skin: 0xf0cfb4, hair: 0x3a2618, female: true, glasses: true, cloth: 0x27385e },
   conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
   // Enzo joue à un jeu de voiture sur sa console, manette en main.
   conseil_business: { skin: 0xe2b48c, hair: 0x1c1612, beard: true, glasses: true, gamer: true },

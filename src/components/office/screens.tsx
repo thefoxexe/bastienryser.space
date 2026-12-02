@@ -20,6 +20,7 @@ const APP: Record<string, string> = {
   chercheur: "Maps",
   analyste: "Lecteur de sites",
   commercial: "Envoi",
+  fiduciaire: "Partenariats",
   courrier: "Boîte de réception",
   community: "Planificateur",
 };
@@ -174,6 +175,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
             {who.id === "chercheur" ? <MapsApp /> : null}
             {who.id === "analyste" ? <ReaderApp /> : null}
             {who.id === "commercial" ? <OutboxApp name={who.name} /> : null}
+            {who.id === "fiduciaire" ? <OutboxApp name={who.name} agent="fiduciaire" /> : null}
             {who.id === "courrier" ? <InboxApp /> : null}
             {who.id === "community" ? <PlannerApp /> : null}
           </div>
@@ -370,8 +372,8 @@ function ReaderApp() {
 type Mail = { id: string; step: number | null; subject: string; body?: string; scheduled_at?: string | null; sent_at?: string | null; prospect: P };
 type OutboxData = { settings: { next_send_at: string | null; daily_limit: number; mail_email: string | null; mode: string } | null; queue: Mail[]; review: Mail[]; sent: Mail[] };
 
-function OutboxApp({ name }: { name: string }) {
-  const { data, error } = useScreen<OutboxData>("commercial");
+function OutboxApp({ name, agent = "commercial" }: { name: string; agent?: "commercial" | "fiduciaire" }) {
+  const { data, error } = useScreen<OutboxData>(agent);
   const now = useNow();
   const [folder, setFolder] = useState<"queue" | "review" | "sent">("queue");
   const [open, setOpen] = useState<string | null>(null);
@@ -577,8 +579,9 @@ const TEAM_COLOR: Record<string, string> = {
   commercial: "#e0864f",
   courrier: "#3fb59a",
   community: "#d9669b",
+  fiduciaire: "#4f9a6a",
 };
-const TEAM_NAME: Record<string, string> = { chercheur: "Léa", analyste: "Marc", commercial: "Salma", courrier: "Noah", community: "Emma" };
+const TEAM_NAME: Record<string, string> = { chercheur: "Léa", analyste: "Marc", commercial: "Salma", courrier: "Noah", community: "Emma", fiduciaire: "Chloé" };
 
 function CeoApp() {
   const { data, error } = useScreen<CeoData>("ceo");

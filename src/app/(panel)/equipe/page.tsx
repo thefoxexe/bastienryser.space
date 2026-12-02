@@ -11,7 +11,7 @@ import { prospectSettings } from "@/lib/prospects";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../b/[slug]/prospection/client";
-import { AgentName, AgentSwitch, KnowledgeForm, ScheduleForm, ThinkSwitch } from "./client";
+import { AgentName, AgentSwitch, FiduciaryForm, KnowledgeForm, ScheduleForm, ThinkSwitch } from "./client";
 import { describeSchedule } from "@/lib/schedule";
 
 export const metadata: Metadata = { title: "Équipe" };
@@ -74,6 +74,13 @@ export default async function TeamPage() {
       { label: "IA Claude (tri des réponses)", ok: claude },
       { label: "Lecture de la boîte (IMAP)", ok: settings?.mail_status === "connected" },
     ],
+    fiduciaire: [
+      { label: "Prospection activée", ok: !!settings?.enabled },
+      { label: "IA Claude (rédaction)", ok: claude },
+      { label: "Clé Google Maps (partagée avec Léa)", ok: !!settings?.places_connected },
+      { label: settings?.mail_email ? `Boîte d'envoi : ${settings.mail_email} (partagée)` : "Boîte mail d'envoi", ok: settings?.mail_status === "connected" },
+      { label: "Fiche Cantia Accounting", ok: (settings?.fiduciary_knowledge ?? "").trim().length > 200 },
+    ],
     community: [{ label: `${connected} compte${connected > 1 ? "s" : ""} de réseaux connecté${connected > 1 ? "s" : ""}`, ok: connected > 0 }],
   };
 
@@ -128,7 +135,7 @@ export default async function TeamPage() {
                 </div>
               </div>
 
-              {a.id === "commercial" || a.id === "courrier" ? (
+              {a.id === "commercial" || a.id === "courrier" || a.id === "fiduciaire" ? (
                 <div className="border-t border-border px-5 py-4 sm:px-6">
                   <ThinkSwitch id={a.id} think={thinks.get(a.id) ?? false} name={a.name} />
                 </div>
@@ -157,6 +164,14 @@ export default async function TeamPage() {
                     <KnowledgeForm businessId={biz.id} knowledge={knowledge} />
                   </Section>
                 </>
+              ) : null}
+              {biz && settings && a.id === "fiduciaire" ? (
+                <Section
+                  title={`Fiduciaires · ${settings.fiduciary_daily_limit} e-mail${settings.fiduciary_daily_limit > 1 ? "s" : ""} par jour`}
+                  hint="Chloé utilise la même boîte mail et la même clé Google Maps que l'équipe. Elle donne ce lien au lieu de la démo, et ne dit rien qui n'est pas dans la fiche. 0 = en pause."
+                >
+                  <FiduciaryForm businessId={biz.id} limit={settings.fiduciary_daily_limit} url={settings.fiduciary_url ?? "https://accounting.cantia.ch"} knowledge={settings.fiduciary_knowledge} />
+                </Section>
               ) : null}
               {a.id === "community" ? (
                 <Section title="Publications">

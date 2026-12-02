@@ -34,3 +34,13 @@ export function defaultSearches(languages: Lang[] = ["fr"]) {
   }
   return rows;
 }
+
+/** Recherches de Chloé : fiduciaires et bureaux comptables des villes romandes (en français). */
+export function fiduciarySearches() {
+  const rows = ["fiduciaire", "bureau comptable"].flatMap((t) => CITIES.fr.map((c) => ({ query: `${t} ${c}`, language: "fr" as Lang, segment: "fiduciaire" as const })));
+  for (let i = rows.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+  }
+  return rows;
+}

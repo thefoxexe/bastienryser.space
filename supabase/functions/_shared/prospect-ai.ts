@@ -41,12 +41,16 @@ export type Draft = {
   emails: { subject: string; body: string }[];
 };
 
-const draftSchema = (followups: number) => ({
+const TARGET_TRADES =
+  "false si l'entreprise n'est clairement pas une cible : pas du bâtiment, plus de ~50 personnes, groupe, chaîne, franchise, plusieurs succursales, plateforme, commerce de détail, collectivité.";
+const TARGET_FIDUCIARY = "false si ce n'est pas une fiduciaire ou un bureau comptable indépendant, ou si c'est un grand réseau ou cabinet international, une banque, une assurance ou une régie.";
+
+const draftSchema = (followups: number, target = TARGET_TRADES) => ({
   type: "object",
   additionalProperties: false,
   required: ["pertinent", "score", "resume", "angle", "emails"],
   properties: {
-    pertinent: { type: "boolean", description: "false si l'entreprise n'est clairement pas une cible : pas du bâtiment, plus de ~50 personnes, groupe, chaîne, franchise, plusieurs succursales, plateforme, commerce de détail, collectivité." },
+    pertinent: { type: "boolean", description: target },
     score: { type: "integer", description: "Pertinence de 0 à 100." },
     resume: { type: "string", description: "Ce que fait l'entreprise, en une phrase, d'après son site." },
     angle: { type: "string", description: "Le point précis de leur façon de travailler sur lequel le message s'appuie." },
@@ -119,6 +123,59 @@ export async function draftSequence(input: {
     input.siteText.slice(0, 7000) || "(site illisible)",
   ].join("\n");
   const draft = await claudeJson<Draft>(system, user, draftSchema(input.followups), input.think ? 8000 : 2500, input.think);
+  draft.emails = (draft.emails ?? []).slice(0, input.followups + 1).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
+  if (!draft.emails.length) throw new Error("Claude n'a rédigé aucun message.");
+  draft.score = Math.max(0, Math.min(100, Math.round(draft.score)));
+  return draft;
+}
+
+/**
+ * Chloé : e-mail à une fiduciaire, en partenaire et non en vendeur. Cantia Accounting est gratuit pour elle ;
+ * on l'invite à l'essayer, à dire ce dont elle a besoin, et on lui explique ce qu'elle gagne à y amener ses clients.
+ */
+export async function draftPartnerSequence(input: {
+  knowledge: string;
+  url: string;
+  company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
+  siteText: string;
+  followups: number;
+  think?: boolean;
+}): Promise<Draft> {
+  const system = [
+    "Tu t'occupes des partenariats avec les fiduciaires pour Cantia, un logiciel de gestion suisse pour les PME (surtout les métiers du bâtiment). Tu écris en français (Suisse romande, vouvoiement).",
+    `Tu rédiges un premier e-mail à une fiduciaire précise${input.followups ? `, puis ${input.followups === 1 ? "une relance" : `${input.followups} relances`}` : ""}, comme une vraie personne qui a regardé son site.`,
+    "",
+    `Fiche de Cantia Accounting (seule source autorisée pour les fonctionnalités, la gratuité et la commission) :\n${input.knowledge.trim().slice(0, 9000) || "(vide)"}`,
+    "",
+    "Ce que le message doit faire passer, simplement :",
+    "- Cantia Accounting est gratuit pour la fiduciaire : elle peut l'essayer tout de suite, sans engagement.",
+    "- On cherche des fiduciaires avec qui construire l'outil : leurs retours sur ce dont elles ont besoin comptent, on travaille étroitement avec elles.",
+    "- Leur intérêt : tous leurs clients au même endroit, et chaque client qu'elles amènent sur Cantia leur rapporte 25 % de ce qu'il paie pendant un an (dans le premier e-mail ou une relance, pas forcément les deux).",
+    "",
+    "Règles strictes :",
+    "- Ton de partenaire, d'égal à égal, jamais de vendeur. Une phrase personnelle qui montre que tu connais leur bureau (ville, spécialités, un détail réel de leur site). Pas de flatterie creuse.",
+    "- N'invente rien : aucun fait, chiffre ou client qui n'est ni dans la fiche ni sur leur site. Pas de faux prénom de destinataire.",
+    "- Court : 50 à 90 mots pour le premier e-mail, 25 à 50 pour une relance. Texte brut, pas de liste, pas de gras, pas d'emoji.",
+    `- Le lien à mettre, en clair, dans chaque message : ${input.url} (là où la fiduciaire crée son espace gratuitement). Aucun autre lien, jamais le lien de la démo.`,
+    "- Appel à l'action léger : créer son espace pour essayer, ou simplement répondre pour dire ce dont elle aurait besoin. Pas de rendez-vous imposé, pas de « 10 minutes ».",
+    "- Objet court (3 à 7 mots), naturel, sans point d'exclamation, pas trompeur (pas de « Re: »).",
+    "- Relance : se rattache au premier message sans le répéter, apporte un autre angle (commission, gain de temps, clients qui ouvrent leur compta en un clic) ; la dernière est polie et donne une porte de sortie.",
+    "- Ne signe pas : aucun nom, aucune adresse en bas. La signature de l'équipe et le lien de désinscription sont ajoutés automatiquement.",
+    "- « Bonjour, » au début, et une formule de politesse courte seule à la fin (ex. « Belle journée, »).",
+    "- Cible : petites et moyennes fiduciaires indépendantes (bureaux de 1 à 50 personnes environ). Pas une cible : un grand réseau ou cabinet international (Big Four, BDO, etc.), une banque, une assurance, une régie immobilière, ou une entreprise qui n'est pas une fiduciaire ou un bureau comptable. Dans ce cas, pertinent = false (rédige quand même).",
+  ].join("\n");
+  const c = input.company;
+  const user = [
+    `Fiduciaire : ${c.name}`,
+    `Catégorie Google Maps : ${c.category ?? "?"}`,
+    `Ville : ${c.city ?? "?"}`,
+    `Note Google : ${c.rating ?? "?"} (${c.reviews ?? 0} avis)`,
+    `Site : ${c.website ?? "?"}`,
+    "",
+    "Contenu de leur site (extrait) :",
+    input.siteText.slice(0, 7000) || "(site illisible)",
+  ].join("\n");
+  const draft = await claudeJson<Draft>(system, user, draftSchema(input.followups, TARGET_FIDUCIARY), input.think ? 8000 : 2500, input.think);
   draft.emails = (draft.emails ?? []).slice(0, input.followups + 1).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
   if (!draft.emails.length) throw new Error("Claude n'a rédigé aucun message.");
   draft.score = Math.max(0, Math.min(100, Math.round(draft.score)));

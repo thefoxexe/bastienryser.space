@@ -176,7 +176,7 @@ export async function readSite(website: string): Promise<SiteInfo> {
 }
 
 // Grands groupes du bâtiment et chaînes suisses : jamais une cible (Cantia vise les petites entreprises).
-const BIG_NAMES = /\b(implenia|losinger|marazzi|induni|karl steiner|steiner ag|hrs real estate|frutiger|batigroup|walo|marti ag|strabag|porr|eiffage|vinci|bouygues|colas|hornbach|jumbo|bauhaus|coop|migros|landi|ikea|sanitas troesch|richner|debrunner|würth|wurth|hilti|swisscom|post|cff|sbb)\b/i;
+const BIG_NAMES = /\b(implenia|losinger|marazzi|induni|karl steiner|steiner ag|hrs real estate|frutiger|batigroup|walo|marti ag|strabag|porr|eiffage|vinci|bouygues|colas|hornbach|jumbo|bauhaus|coop|migros|landi|ikea|sanitas troesch|richner|debrunner|würth|wurth|hilti|swisscom|post|cff|sbb|kpmg|pwc|pricewaterhouse\w*|deloitte|ernst & young|bdo|grant thornton|mazars|forvis|baker tilly|ubs|raiffeisen|banque cantonale)\b/i;
 
 /**
  * Entreprise trop grande pour Cantia (petites PME et entreprises familiales, moins de ~50 personnes) :

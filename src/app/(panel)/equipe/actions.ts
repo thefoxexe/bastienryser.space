@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
-const AGENTS = ["chercheur", "analyste", "commercial", "courrier", "community"] as const;
+const AGENTS = ["chercheur", "analyste", "commercial", "courrier", "community", "fiduciaire"] as const;
 
 /** Allume ou éteint un agent (les fonctions automatiques le lisent à chaque passage). */
 export async function setAgentEnabled(input: { id: string; enabled: boolean }) {
@@ -82,10 +82,46 @@ export async function setAgentSchedule(raw: z.infer<typeof scheduleSchema>) {
 /** Réflexion avant de répondre (Salma, Noah) : plus soigné, mais plus cher. */
 export async function setAgentThink(input: { id: string; think: boolean }) {
   await requireAdmin();
-  if (input.id !== "commercial" && input.id !== "courrier") return { error: "Cet agent n'utilise pas l'IA." };
+  if (!["commercial", "courrier", "fiduciaire"].includes(input.id)) return { error: "Cet agent n'utilise pas l'IA." };
   const supabase = await createClient();
   const { error } = await supabase.from("agents").upsert({ id: input.id, think: !!input.think, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
   revalidatePath("/equipe");
   return {};
+}
+
+const fiduciarySchema = z.object({
+  businessId: z.string().uuid(),
+  limit: z.coerce.number().int().min(0, "0 au moins (0 = pause).").max(10, "10 e-mails par jour au plus."),
+  url: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => /^https:\/\/[^\s]+$/.test(v), "Le lien doit commencer par https://"),
+  knowledge: z.string().max(15000, "Fiche trop longue (15 000 caractères au plus)."),
+});
+
+/** Réglages de Chloé : rythme d'envoi aux fiduciaires, lien de Cantia Accounting et ce qu'elle sait de l'offre. */
+export async function saveFiduciary(_prev: KnowledgeState, formData: FormData): Promise<KnowledgeState> {
+  await requireAdmin();
+  const parsed = fiduciarySchema.safeParse({
+    businessId: formData.get("businessId"),
+    limit: formData.get("limit"),
+    url: formData.get("url") ?? "",
+    knowledge: formData.get("knowledge") ?? "",
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("prospect_settings")
+    .update({
+      fiduciary_daily_limit: parsed.data.limit,
+      fiduciary_url: parsed.data.url,
+      fiduciary_knowledge: parsed.data.knowledge.trim(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("business_id", parsed.data.businessId);
+  if (error) return { error: "Enregistrement impossible." };
+  revalidatePath("/equipe");
+  return { ok: true };
 }

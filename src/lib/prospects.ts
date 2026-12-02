@@ -36,6 +36,8 @@ export type Prospect = {
   error: string | null;
   last_contact_at: string | null;
   created_at: string;
+  /** Artisan (Léa, Marc, Salma) ou fiduciaire (Chloé). */
+  segment: "metier" | "fiduciaire";
 };
 
 export type ProspectMessage = {
@@ -78,6 +80,11 @@ export type ProspectSettings = {
   mail_error: string | null;
   /** Recherches Google Maps faites ce mois (plafonnées pour rester dans la part gratuite). */
   places_calls_month: number;
+  /** Chloé : e-mails par jour aux fiduciaires, lien donné, fiche de l'offre et prochain envoi. */
+  fiduciary_daily_limit: number;
+  fiduciary_url: string | null;
+  fiduciary_knowledge: string;
+  fiduciary_next_send_at: string | null;
 };
 
 export type ProspectSearch = { id: string; query: string; language: "fr" | "de" | "it"; enabled: boolean; exhausted: boolean; found: number; last_run_at: string | null };
@@ -100,7 +107,7 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
 };
 
 const SETTINGS_COLUMNS =
-  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, signature_html, demo_url, next_send_at, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error, places_month, places_calls";
+  "business_id, enabled, mode, daily_limit, followup_days, pitch, signature, signature_html, demo_url, next_send_at, places_key_ref, mail_email, mail_from_name, mail_username, smtp_host, smtp_port, imap_host, imap_port, mail_status, mail_error, places_month, places_calls, fiduciary_daily_limit, fiduciary_url, fiduciary_knowledge, fiduciary_next_send_at";
 
 export async function prospectSettings(businessId: string): Promise<ProspectSettings> {
   const supabase = await createClient();
@@ -127,18 +134,23 @@ export async function prospectSettings(businessId: string): Promise<ProspectSett
     imap_port: 993,
     mail_status: "none",
     mail_error: null,
+    fiduciary_daily_limit: 2,
+    fiduciary_url: "https://accounting.cantia.ch",
+    fiduciary_knowledge: "",
+    fiduciary_next_send_at: null,
     ...(rest as Partial<ProspectSettings>),
     places_connected: !!places_key_ref,
     places_calls_month: places_month === month ? Number(places_calls ?? 0) : 0,
   };
 }
 
-const PROSPECT_COLUMNS = "id, name, category, address, city, website, phone, email, rating, reviews, language, score, summary, angle, status, error, last_contact_at, created_at";
+const PROSPECT_COLUMNS = "id, name, category, address, city, website, phone, email, rating, reviews, language, score, summary, angle, status, error, last_contact_at, created_at, segment";
 
-export async function listProspects(businessId: string, statuses?: ProspectStatus[], limit = 300): Promise<Prospect[]> {
+export async function listProspects(businessId: string, statuses?: ProspectStatus[], limit = 300, segment?: Prospect["segment"]): Promise<Prospect[]> {
   const supabase = await createClient();
   let q = supabase.from("prospects").select(PROSPECT_COLUMNS).eq("business_id", businessId).order("updated_at", { ascending: false }).limit(limit);
   if (statuses?.length) q = q.in("status", statuses);
+  if (segment) q = q.eq("segment", segment);
   const { data } = await q;
   return (data ?? []) as Prospect[];
 }
@@ -199,21 +211,26 @@ export async function pipelineStats(businessId: string) {
     .gte("sent_at", since);
   const midnight = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(new Date())}T00:00:00`);
   const offset = new Date(midnight.toLocaleString("en-US", { timeZone: "Europe/Zurich" })).getTime() - midnight.getTime();
-  const { count: sentToday } = await supabase
-    .from("prospect_messages")
-    .select("id", { count: "exact", head: true })
-    .eq("business_id", businessId)
-    .eq("direction", "out")
-    .eq("status", "sent")
-    .gte("sent_at", new Date(midnight.getTime() - offset).toISOString());
-  // Prêts à partir : validés et dont l'heure est venue (premiers e-mails et relances dues).
-  const { count: ready } = await supabase
-    .from("prospect_messages")
-    .select("id", { count: "exact", head: true })
-    .eq("business_id", businessId)
-    .eq("direction", "out")
-    .eq("status", "approved")
-    .lte("scheduled_at", new Date().toISOString());
+  // Envoyés aujourd'hui et prêts à partir (validés, heure venue), par segment : chacun son compte à rebours.
+  const today = (segment: string) =>
+    supabase
+      .from("prospect_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("business_id", businessId)
+      .eq("segment", segment)
+      .eq("direction", "out")
+      .eq("status", "sent")
+      .gte("sent_at", new Date(midnight.getTime() - offset).toISOString());
+  const due = (segment: string) =>
+    supabase
+      .from("prospect_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("business_id", businessId)
+      .eq("segment", segment)
+      .eq("direction", "out")
+      .eq("status", "approved")
+      .lte("scheduled_at", new Date().toISOString());
+  const [{ count: sentToday }, { count: ready }, { count: fidSentToday }, { count: fidReady }] = await Promise.all([today("metier"), due("metier"), today("fiduciaire"), due("fiduciaire")]);
   const c = (...s: string[]) => s.reduce((a, k) => a + (counts.get(k) ?? 0), 0);
   return {
     total: data?.length ?? 0,
@@ -227,6 +244,8 @@ export async function pipelineStats(businessId: string) {
     replies30: replies30 ?? 0,
     sentToday: sentToday ?? 0,
     ready: ready ?? 0,
+    fidSentToday: fidSentToday ?? 0,
+    fidReady: fidReady ?? 0,
   };
 }
 

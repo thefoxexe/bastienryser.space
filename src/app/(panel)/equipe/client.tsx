@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Loader2, Pencil } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule, setAgentThink } from "./actions";
+import { renameAgent, saveFiduciary, saveKnowledge, setAgentEnabled, setAgentSchedule, setAgentThink } from "./actions";
 import type { Schedule } from "@/lib/schedule";
 
 export function AgentSwitch({ id, enabled, name }: { id: string; enabled: boolean; name: string }) {
@@ -45,6 +45,35 @@ export function KnowledgeForm({ businessId, knowledge }: { businessId: string; k
       {state.ok ? <FormSuccess message="Fiche enregistrée : utilisée dès le prochain e-mail rédigé." /> : null}
       <Button type="submit" size="sm" disabled={pending} className="self-start">
         {pending ? <Loader2 className="animate-spin" /> : null} Enregistrer la fiche
+      </Button>
+    </form>
+  );
+}
+
+/** Réglages de Chloé : e-mails par jour aux fiduciaires, lien à donner, fiche Cantia Accounting. */
+export function FiduciaryForm({ businessId, limit, url, knowledge }: { businessId: string; limit: number; url: string; knowledge: string }) {
+  const [state, action, pending] = useActionState(saveFiduciary, {});
+  return (
+    <form action={action} className="flex flex-col gap-3">
+      <input type="hidden" name="businessId" value={businessId} />
+      <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
+        <label className="flex flex-col gap-1 text-[13px]">
+          E-mails par jour
+          <Input name="limit" type="number" min={0} max={10} defaultValue={limit} />
+        </label>
+        <label className="flex flex-col gap-1 text-[13px]">
+          Lien donné aux fiduciaires
+          <Input name="url" type="url" defaultValue={url} placeholder="https://accounting.cantia.ch" />
+        </label>
+      </div>
+      <label className="flex flex-col gap-1 text-[13px]">
+        Ce que Chloé sait de l&apos;offre (seule source autorisée)
+        <Textarea name="knowledge" defaultValue={knowledge} maxLength={15000} className="min-h-64 font-mono text-[12px] leading-relaxed" />
+      </label>
+      <FormError message={state.error} />
+      {state.ok ? <FormSuccess message="Enregistré : utilisé dès le prochain e-mail rédigé." /> : null}
+      <Button type="submit" size="sm" disabled={pending} className="self-start">
+        {pending ? <Loader2 className="animate-spin" /> : null} Enregistrer
       </Button>
     </form>
   );
