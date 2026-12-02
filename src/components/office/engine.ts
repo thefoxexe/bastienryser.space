@@ -43,7 +43,8 @@ type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard
 const LOOKS: Record<string, Look> = {
   chercheur: { skin: 0xf2d2b6, hair: 0x6b4423, female: true },
   analyste: { skin: 0xf0c9a5, hair: 0x3b2a1e },
-  commercial: { skin: 0xf6dcc4, hair: 0xe6c674, female: true, eyes: 0x3d7bd9 },
+  // D'après sa photo : peau claire, blond foncé, yeux bleus, pull noir et petit collier doré.
+  commercial: { skin: 0xf6d6c2, hair: 0xc29a62, female: true, eyes: 0x3d7bd9, cloth: 0x18181a, necklace: true },
   courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
   community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
   conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
