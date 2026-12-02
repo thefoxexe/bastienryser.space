@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Loader2, Pencil } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule } from "./actions";
+import { renameAgent, saveKnowledge, setAgentEnabled, setAgentSchedule, setAgentThink } from "./actions";
 import type { Schedule } from "@/lib/schedule";
 
 export function AgentSwitch({ id, enabled, name }: { id: string; enabled: boolean; name: string }) {
@@ -161,5 +161,43 @@ export function ScheduleForm({ id, schedule }: { id: string; schedule: Schedule 
         {msg ? <span className={cn("text-[12px]", msg.ok ? "text-muted" : "text-danger")}>{msg.text}</span> : null}
       </div>
     </div>
+  );
+}
+
+/** Interrupteur « Réflexion » : l'agent réfléchit avant d'écrire (plus soigné, plus cher). */
+export function ThinkSwitch({ id, think, name }: { id: string; think: boolean; name: string }) {
+  const router = useRouter();
+  const [on, setOn] = useState(think);
+  const [pending, start] = useTransition();
+  return (
+    <label className="flex items-start justify-between gap-4">
+      <span className="min-w-0">
+        <span className="block text-[14px] font-medium">Réflexion avant d&apos;écrire</span>
+        <span className="block text-[12px] text-muted">
+          {on
+            ? `${name} réfléchit avant chaque réponse : un peu plus soigné, mais chaque appel coûte plus cher.`
+            : `${name} écrit directement : moins cher. Active si tu trouves ses textes moins bons.`}
+        </span>
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={`Réflexion de ${name}`}
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            const next = !on;
+            setOn(next);
+            const res = await setAgentThink({ id, think: next });
+            if (res.error) setOn(!next);
+            router.refresh();
+          })
+        }
+        className={cn("relative mt-0.5 h-[26px] w-[44px] shrink-0 rounded-full transition-colors", on ? "bg-[var(--green)]" : "bg-[color-mix(in_oklab,var(--text)_18%,transparent)]")}
+      >
+        <span className={cn("absolute top-[3px] size-5 rounded-full bg-white shadow transition-[left]", on ? "left-[21px]" : "left-[3px]")} />
+      </button>
+    </label>
   );
 }

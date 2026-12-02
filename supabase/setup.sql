@@ -1942,6 +1942,12 @@ set schedule = '{"days":[1,2,3,4,5],"start":"08:00","end":"17:30","pause":{"star
 where id = 'community';
 
 -- ===========================================================================
+-- 20261025004000_agent_think.sql
+-- ===========================================================================
+-- Réflexion avant de répondre, réglable par agent depuis la page Équipe (coupée par défaut : elle est facturée).
+alter table public.agents add column if not exists think boolean not null default false;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1988,7 +1994,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025003600', 'prospect_timer'),
   ('20261025003700', 'remove_advisors'),
   ('20261025003800', 'inbox_messages'),
-  ('20261025003900', 'emma_hours')
+  ('20261025003900', 'emma_hours'),
+  ('20261025004000', 'agent_think')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

@@ -78,3 +78,14 @@ export async function setAgentSchedule(raw: z.infer<typeof scheduleSchema>) {
   revalidatePath("/", "layout");
   return {};
 }
+
+/** Réflexion avant de répondre (Salma, Noah) : plus soigné, mais plus cher. */
+export async function setAgentThink(input: { id: string; think: boolean }) {
+  await requireAdmin();
+  if (input.id !== "commercial" && input.id !== "courrier") return { error: "Cet agent n'utilise pas l'IA." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("agents").upsert({ id: input.id, think: !!input.think, updated_at: new Date().toISOString() });
+  if (error) return { error: "Enregistrement impossible." };
+  revalidatePath("/equipe");
+  return {};
+}

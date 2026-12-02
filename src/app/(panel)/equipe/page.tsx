@@ -11,7 +11,7 @@ import { prospectSettings } from "@/lib/prospects";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../b/[slug]/prospection/client";
-import { AgentName, AgentSwitch, KnowledgeForm, ScheduleForm } from "./client";
+import { AgentName, AgentSwitch, KnowledgeForm, ScheduleForm, ThinkSwitch } from "./client";
 import { describeSchedule } from "@/lib/schedule";
 
 export const metadata: Metadata = { title: "Équipe" };
@@ -53,6 +53,8 @@ export default async function TeamPage() {
   for (const l of logsRes.data ?? []) logs.set(l.agent, [...(logs.get(l.agent) ?? []), l].slice(0, 25));
   const claude = secrets ? !!secrets.ANTHROPIC_API_KEY : null;
   const connected = accounts.filter((a) => a.status !== "expired").length;
+  const { data: thinkRows } = await supabase.from("agents").select("id, think");
+  const thinks = new Map((thinkRows ?? []).map((r) => [r.id as string, !!r.think]));
   const knowledge = settings ? ((await supabase.from("prospect_settings").select("knowledge").eq("business_id", settings.business_id).maybeSingle()).data?.knowledge ?? "") : "";
   const base = biz ? `/b/${biz.slug}/prospection` : null;
 
@@ -126,6 +128,11 @@ export default async function TeamPage() {
                 </div>
               </div>
 
+              {a.id === "commercial" || a.id === "courrier" ? (
+                <div className="border-t border-border px-5 py-4 sm:px-6">
+                  <ThinkSwitch id={a.id} think={thinks.get(a.id) ?? false} name={a.name} />
+                </div>
+              ) : null}
               <Section title={`Horaires · ${describeSchedule(a.schedule)}`} hint="En dehors de ses horaires, l'agent ne fait rien : aucune requête, aucun crédit d'IA. Dans le bureau, il dort à son poste.">
                 <ScheduleForm id={a.id} schedule={a.schedule} />
               </Section>

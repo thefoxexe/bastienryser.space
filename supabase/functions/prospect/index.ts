@@ -66,6 +66,12 @@ async function agentsOn(db: SupabaseClient, manual: boolean): Promise<{ on: Set<
   return { on: new Set(data.filter((a) => a.enabled && (manual || onDuty(schedules.get(a.id)))).map((a) => a.id)), schedules };
 }
 
+/** Réflexion activée pour cet agent (interrupteur de la page Équipe). */
+async function thinks(db: SupabaseClient, id: string) {
+  const { data } = await db.from("agents").select("think").eq("id", id).maybeSingle();
+  return !!data?.think;
+}
+
 /** Nom d'entreprise comparable : minuscules, sans accents, sans forme juridique ni ponctuation. */
 function normName(name: string) {
   return name
@@ -250,7 +256,7 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
     try {
       verdict = obviousAutoReply(m.subject, m.text)
         ? { label: "auto_reply", resume: "Réponse automatique (absence ou accusé de réception).", suggestion: "" }
-        : await classifyReply({ sent: sent.body, reply: m.text, pitch: `${s.pitch}\n\n${s.knowledge}` });
+        : await classifyReply({ sent: sent.body, reply: m.text, pitch: `${s.pitch}\n\n${s.knowledge}`, think: await thinks(db, "courrier") });
     } catch {
       verdict = { label: "other", resume: "Réponse reçue (classement impossible).", suggestion: "" };
     }
@@ -409,11 +415,13 @@ async function rewriteFollowups(db: SupabaseClient, s: Settings) {
   const raw = ((biz?.websites as string[] | null) ?? [])[0] ?? null;
   const ourSite = raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : null;
   let n = 0;
+  const salmaThinks = await thinks(db, "commercial");
   for (const [prospectId, msgs] of byProspect) {
     const { data: p } = await db.from("prospects").select("name, category, city, website, rating, reviews, language, site_text, status").eq("id", prospectId).single();
     if (!p || p.status !== "contacted") continue;
     try {
       const draft = await draftSequence({
+        think: salmaThinks,
         language: p.language as Lang,
         pitch: s.pitch,
         knowledge: s.knowledge,
@@ -647,10 +655,12 @@ async function writeSequences(db: SupabaseClient, s: Settings, deadline: number,
   const raw = ((biz?.websites as string[] | null) ?? [])[0] ?? null;
   const ourSite = raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : null;
   let drafted = 0;
+  const salmaThinks = await thinks(db, "commercial");
   for (const p of list ?? []) {
     if (Date.now() > deadline) break;
     try {
       const draft = await draftSequence({
+        think: salmaThinks,
         language: p.language as Lang,
         pitch: s.pitch,
         knowledge: s.knowledge,

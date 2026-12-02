@@ -2,7 +2,7 @@
 
 const MODEL = "claude-sonnet-5-5";
 
-async function claudeJson<T>(system: string, user: string, schema: Record<string, unknown>, maxTokens = 2000): Promise<T> {
+async function claudeJson<T>(system: string, user: string, schema: Record<string, unknown>, maxTokens = 2000, think = false): Promise<T> {
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) throw new Error("ANTHROPIC_API_KEY absente des secrets Supabase.");
   const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -11,9 +11,9 @@ async function claudeJson<T>(system: string, user: string, schema: Record<string
     body: JSON.stringify({
       model: MODEL,
       max_tokens: maxTokens,
-      // Économies : pas de réflexion (rédiger 2 e-mails ou trier une réponse n'en a pas besoin, et elle est facturée),
-      // et les consignes + la fiche produit, identiques d'un appel à l'autre, sont mises en cache (lues ~10× moins cher).
-      thinking: { type: "between_tools" },
+      // Réflexion réglable par agent depuis la page Équipe (coupée par défaut : facturée, rarement utile ici).
+      // Les consignes et la fiche produit, identiques d'un appel à l'autre, sont mises en cache (lues ~10× moins cher).
+      thinking: think ? { type: "adaptive" } : { type: "between_tools" },
       system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       output_config: { effort: "low", format: { type: "json_schema", schema } },
       messages: [{ role: "user", content: user }],
@@ -76,6 +76,8 @@ export async function draftSequence(input: {
   company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
   siteText: string;
   followups: number;
+  /** Réflexion avant d'écrire (réglage de Salma dans la page Équipe). */
+  think?: boolean;
 }): Promise<Draft> {
   const system = [
     `Tu es le commercial d'une petite entreprise suisse. Tu écris en ${LANG[input.language]}.`,
@@ -115,7 +117,7 @@ export async function draftSequence(input: {
     "Contenu de leur site (extrait) :",
     input.siteText.slice(0, 7000) || "(site illisible)",
   ].join("\n");
-  const draft = await claudeJson<Draft>(system, user, draftSchema(input.followups), 2500);
+  const draft = await claudeJson<Draft>(system, user, draftSchema(input.followups), input.think ? 8000 : 2500, input.think);
   draft.emails = (draft.emails ?? []).slice(0, input.followups + 1).map((e) => ({ subject: e.subject.trim().slice(0, 150), body: e.body.trim() }));
   if (!draft.emails.length) throw new Error("Claude n'a rédigé aucun message.");
   draft.score = Math.max(0, Math.min(100, Math.round(draft.score)));
@@ -147,7 +149,7 @@ export function obviousAutoReply(subject: string, text: string) {
   return /(ceci est une réponse automatique|this is an automatic reply|réponse générée automatiquement)/i.test(text.slice(0, 400));
 }
 
-export async function classifyReply(input: { sent: string; reply: string; pitch: string }) {
+export async function classifyReply(input: { sent: string; reply: string; pitch: string; think?: boolean }) {
   const system = [
     "Tu tries les réponses à des e-mails de prospection d'une petite entreprise suisse.",
     "Classe la réponse, résume-la en français, et propose une réponse courte et naturelle si elle mérite une suite.",
@@ -155,5 +157,5 @@ export async function classifyReply(input: { sent: string; reply: string; pitch:
     `Ce que propose l'entreprise : ${input.pitch.slice(0, 1500)}`,
   ].join("\n");
   const user = `Message envoyé :\n${input.sent.slice(0, 3000)}\n\nRéponse reçue :\n${input.reply.slice(0, 6000)}`;
-  return claudeJson<{ label: ReplyLabel; resume: string; suggestion: string }>(system, user, REPLY_SCHEMA, 1200);
+  return claudeJson<{ label: ReplyLabel; resume: string; suggestion: string }>(system, user, REPLY_SCHEMA, input.think ? 6000 : 1200, input.think);
 }
