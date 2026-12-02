@@ -88,20 +88,48 @@ function useFresh(ids: string[]) {
   return fresh;
 }
 
+/**
+ * Taille de l'écran : toujours une mise en page d'ordinateur (liste à gauche, contenu à droite), réduite
+ * proportionnellement pour tenir sur un iPad ou un téléphone. Sur un petit écran, une mise en page un peu
+ * plus compacte (640 px de large) reste lisible une fois réduite.
+ */
+function useMonitorSize(stage: React.RefObject<HTMLDivElement | null>) {
+  const [size, setSize] = useState({ w: 880, h: 560, s: 1 });
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const fit = () => {
+      const cs = getComputedStyle(el);
+      const aw = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const ah = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const w = aw >= 860 ? 900 : 660;
+      const h = Math.round(w * 0.64);
+      setSize({ w, h, s: Math.min(aw / w, ah / h, 1.35) });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stage]);
+  return size;
+}
+
 export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who; onClose: () => void; prospectionHref: string | null; brand: ScreenBrand }) {
   const now = useNow();
+  const stage = useRef<HTMLDivElement>(null);
+  const size = useMonitorSize(stage);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-black/35 p-3 pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.5rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:p-6 sm:pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.5rem))]" onClick={onClose}>
+    <div ref={stage} className="absolute inset-0 z-40 grid place-items-center bg-black/35 p-3 pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.5rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:p-6 sm:pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.5rem))]" onClick={onClose}>
       {/* Le moniteur : cadre noir, barre de l'application, contenu en direct */}
+      <div style={{ width: size.w * size.s, height: size.h * size.s }} className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
       <div
-        className="flex h-full max-h-[640px] w-full max-w-[900px] flex-col rounded-[18px] bg-[#111214] p-2 shadow-[0_24px_80px_rgb(0_0_0/0.45)]"
-        style={{ "--brand": brand.color || "#e8542a" } as React.CSSProperties}
-        onClick={(e) => e.stopPropagation()}
+        className="@container absolute left-0 top-0 flex origin-top-left flex-col rounded-[18px] bg-[#111214] p-2 shadow-[0_24px_80px_rgb(0_0_0/0.45)]"
+        style={{ "--brand": brand.color || "#e8542a", width: size.w, height: size.h, transform: `scale(${size.s})` } as React.CSSProperties}
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-surface text-text">
           {/* Barre de l'outil interne : logo de l'entreprise, application, heure */}
@@ -117,16 +145,16 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
               <span className="truncate text-[13px] font-semibold">
                 {APP[who.id] ?? "Écran"} <span className="font-normal text-white/55">· {who.name}</span>
               </span>
-              <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/70 sm:inline-flex">
+              <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/70 @sm:inline-flex">
                 <span className="size-1.5 animate-pulse rounded-full bg-[var(--green)]" /> en direct
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="tabular hidden pr-1 text-[11px] text-white/55 sm:block">
+              <span className="tabular hidden pr-1 text-[11px] text-white/55 @sm:block">
                 {new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(now)}
               </span>
               {prospectionHref && who.id !== "community" && who.id !== "ceo" ? (
-                <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-white/70 hover:bg-white/10 hover:text-white sm:inline-flex">
+                <Link href={prospectionHref} className="hidden items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-white/70 hover:bg-white/10 hover:text-white @sm:inline-flex">
                   Ouvrir <ArrowUpRight className="size-3" />
                 </Link>
               ) : null}
@@ -158,6 +186,7 @@ export function AgentScreen({ who, onClose, prospectionHref, brand }: { who: Who
             <span className="h-1 w-16 rounded-full bg-white/10" />
           )}
         </div>
+      </div>
       </div>
     </div>
   );
@@ -209,8 +238,8 @@ function MapsApp() {
   if (!data) return <Loading error={error} />;
   const current = data.searches[0];
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] sm:grid-cols-[minmax(0,320px)_1fr] sm:grid-rows-1">
-      <div className="flex min-h-0 flex-col border-b border-border sm:border-b-0 sm:border-r">
+    <div className="grid h-full grid-rows-[auto_1fr] @sm:grid-cols-[minmax(0,320px)_1fr] @sm:grid-rows-1">
+      <div className="flex min-h-0 flex-col border-b border-border @sm:border-b-0 @sm:border-r">
         <div className="p-3">
           <div className="flex items-center gap-2 rounded-full bg-fill px-3 py-2 text-[13px] ring-1 ring-[var(--brand)]/40">
             <Search className="size-3.5 text-[var(--brand)]" />
@@ -224,7 +253,7 @@ function MapsApp() {
             ))}
           </div>
         </div>
-        <ul className="max-h-40 min-h-0 flex-1 overflow-y-auto sm:max-h-none">
+        <ul className="max-h-40 min-h-0 flex-1 overflow-y-auto @sm:max-h-none">
           {data.places.map((p) => (
             <li key={p.id} className={cn("border-t border-border px-3 py-2 transition-colors duration-700", fresh.has(p.id) && "bg-[var(--green)]/10")}>
               <p className="truncate text-[13px] font-medium">{p.name}</p>
@@ -295,8 +324,8 @@ function ReaderApp() {
   const freshQueue = useFresh((data?.queue ?? []).map((p) => p.id));
   if (!data) return <Loading error={error} />;
   return (
-    <div className="grid h-full grid-rows-2 sm:grid-cols-2 sm:grid-rows-1">
-      <div className="flex min-h-0 flex-col border-b border-border sm:border-b-0 sm:border-r">
+    <div className="grid h-full grid-rows-2 @sm:grid-cols-2 @sm:grid-rows-1">
+      <div className="flex min-h-0 flex-col border-b border-border @sm:border-b-0 @sm:border-r">
         <p className="flex items-center justify-between px-3 py-2 text-[12px] font-semibold">
           À lire <span className="tabular rounded-full bg-fill px-2 py-0.5 text-[11px]">{data.queueCount}</span>
         </p>
@@ -366,9 +395,9 @@ function OutboxApp({ name }: { name: string }) {
           <p className="text-[11px] text-muted">Prochain e-mail de {name}</p>
           <p className="tabular text-[17px] font-semibold leading-tight">{next === null ? "—" : next > 0 ? countdown(next) : "part maintenant…"}</p>
         </div>
-        <span className="hidden truncate text-[11px] text-muted sm:block">{data.settings?.mail_email}</span>
+        <span className="hidden truncate text-[11px] text-muted @sm:block">{data.settings?.mail_email}</span>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[110px_1fr] sm:grid-cols-[140px_minmax(0,1fr)_minmax(0,1.2fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-[110px_1fr] @sm:grid-cols-[140px_minmax(0,1fr)_minmax(0,1.2fr)]">
         <nav className="flex flex-col gap-0.5 border-r border-border p-2">
           {folders.map((f) => (
             <button
@@ -384,7 +413,7 @@ function OutboxApp({ name }: { name: string }) {
             </button>
           ))}
         </nav>
-        <ul className={cn("min-h-0 overflow-y-auto", selected && "hidden sm:block")}>
+        <ul className={cn("min-h-0 overflow-y-auto", selected && "hidden @sm:block")}>
           {list.map((m) => (
             <li key={m.id}>
               <button type="button" onClick={() => setOpen(m.id)} className={cn("w-full border-b border-border px-3 py-2 text-left hover:bg-fill", open === m.id && "bg-fill")}>
@@ -400,10 +429,10 @@ function OutboxApp({ name }: { name: string }) {
           ))}
           {!list.length ? <Empty>{folder === "review" ? "Rien à valider." : folder === "queue" ? "Aucun e-mail programmé." : "Aucun envoi pour l'instant."}</Empty> : null}
         </ul>
-        <div className={cn("min-h-0 overflow-y-auto border-l border-border p-3", !selected && "hidden sm:block")}>
+        <div className={cn("min-h-0 overflow-y-auto border-l border-border p-3", !selected && "hidden @sm:block")}>
           {selected ? (
             <>
-              <button type="button" onClick={() => setOpen(null)} className="mb-2 text-[11px] text-muted sm:hidden">
+              <button type="button" onClick={() => setOpen(null)} className="mb-2 text-[11px] text-muted @sm:hidden">
                 ← Retour
               </button>
               <p className="text-[11px] text-muted">À : {selected.prospect?.email ?? "—"}</p>
@@ -450,8 +479,8 @@ function InboxApp() {
           {data.status === "connected" ? "Connectée" : "Problème"}
         </span>
       </div>
-      <div className="grid min-h-0 flex-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-        <ul className={cn("min-h-0 overflow-y-auto", selected && "hidden sm:block")}>
+      <div className="grid min-h-0 flex-1 @sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <ul className={cn("min-h-0 overflow-y-auto", selected && "hidden @sm:block")}>
           {data.inbox.map((m) => {
             const l = LABEL[m.label ?? "other"] ?? LABEL.other;
             return (
@@ -472,10 +501,10 @@ function InboxApp() {
           })}
           {!data.inbox.length ? <Empty>Aucune réponse pour l&apos;instant. Noah surveille la boîte.</Empty> : null}
         </ul>
-        <div className={cn("min-h-0 overflow-y-auto border-l border-border p-3", !selected && "hidden sm:block")}>
+        <div className={cn("min-h-0 overflow-y-auto border-l border-border p-3", !selected && "hidden @sm:block")}>
           {selected ? (
             <>
-              <button type="button" onClick={() => setOpen(null)} className="mb-2 text-[11px] text-muted sm:hidden">
+              <button type="button" onClick={() => setOpen(null)} className="mb-2 text-[11px] text-muted @sm:hidden">
                 ← Retour
               </button>
               <p className="text-[11px] text-muted">De : {selected.prospect?.email ?? "—"}</p>
@@ -514,8 +543,8 @@ function PlannerApp() {
     </li>
   );
   return (
-    <div className="grid h-full grid-rows-2 sm:grid-cols-2 sm:grid-rows-1">
-      <div className="flex min-h-0 flex-col border-b border-border sm:border-b-0 sm:border-r">
+    <div className="grid h-full grid-rows-2 @sm:grid-cols-2 @sm:grid-rows-1">
+      <div className="flex min-h-0 flex-col border-b border-border @sm:border-b-0 @sm:border-r">
         <p className="px-3 py-2 text-[12px] font-semibold">Programmés ({data.scheduled.length})</p>
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {data.scheduled.map((p) => row(p, p.scheduled_at, true))}
@@ -660,8 +689,8 @@ function ChatApp() {
   const now = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }).format(new Date());
   const nextFromMe = BABE[count % BABE.length]?.me;
   return (
-    <div className="grid h-full grid-cols-1 sm:grid-cols-[220px_1fr]">
-      <aside className="hidden min-h-0 flex-col border-r border-border bg-surface sm:flex">
+    <div className="grid h-full grid-cols-1 @sm:grid-cols-[220px_1fr]">
+      <aside className="hidden min-h-0 flex-col border-r border-border bg-surface @sm:flex">
         <p className="px-3 py-2.5 text-[13px] font-semibold">Discussions</p>
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {CHATS.map((c, i) => (
