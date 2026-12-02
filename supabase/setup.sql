@@ -2026,6 +2026,19 @@ $$;
 revoke execute on function public.prospect_send_due() from public, anon, authenticated;
 
 -- ===========================================================================
+-- 20261025004200_fiduciary_rate.sql
+-- ===========================================================================
+-- Programme partenaire des fiduciaires : 20 % de commission (et non 25 %). Exemple recalculé :
+-- 10 clients sur le plan Équipe à 79.– par mois → 10 × 79 × 12 × 20 % = CHF 1'896 la première année.
+update public.prospect_settings
+set fiduciary_knowledge = replace(replace(replace(replace(fiduciary_knowledge,
+  '25 % de commission', '20 % de commission'),
+  'CHF 2''370 la première année (10 × 79 × 12 × 25 %)', 'CHF 1''896 la première année (10 × 79 × 12 × 20 %)'),
+  'vous rapporte 25 % de ce qu''il paie', 'vous rapporte 20 % de ce qu''il paie'),
+  '25 %', '20 %')
+where fiduciary_knowledge like '%25 %%';
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2074,7 +2087,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025003800', 'inbox_messages'),
   ('20261025003900', 'emma_hours'),
   ('20261025004000', 'agent_think'),
-  ('20261025004100', 'fiduciaires')
+  ('20261025004100', 'fiduciaires'),
+  ('20261025004200', 'fiduciary_rate')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

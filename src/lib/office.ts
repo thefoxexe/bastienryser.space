@@ -55,7 +55,7 @@ export const AGENT_META: Record<AgentId, { name: string; role: string; color: st
     name: "Chloé",
     role: "Partenariats fiduciaires",
     color: "#4f9a6a",
-    job: "À mi-temps : cherche des fiduciaires, lit leur site et leur propose Cantia Accounting (gratuit pour elles, 25 % sur les clients qu'elles amènent). 2 e-mails par jour au plus.",
+    job: "À mi-temps : cherche des fiduciaires, lit leur site et leur propose Cantia Accounting (gratuit pour elles, 20 % sur les clients qu'elles amènent). 2 e-mails par jour au plus.",
   },
 };
 
