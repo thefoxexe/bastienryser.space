@@ -313,10 +313,16 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           </button>
         ) : null}
 
-        {screenOf && (screenOf === "ceo" || byId.get(screenOf as Agent["id"])) ? (
+        {screenOf && (screenOf === "ceo" || screenOf === "conseil_business" || byId.get(screenOf as Agent["id"])) ? (
           <AgentScreen
-            who={screenOf === "ceo" ? { id: "ceo", name: "Bastien", color: "#24272c" } : { id: screenOf, name: byId.get(screenOf as Agent["id"])!.name, color: byId.get(screenOf as Agent["id"])!.color }}
-            prospectionHref={screenOf === "ceo" ? null : byId.get(screenOf as Agent["id"])!.href}
+            who={
+              screenOf === "ceo"
+                ? { id: "ceo", name: "Bastien", color: "#24272c" }
+                : screenOf === "conseil_business"
+                  ? { id: "conseil_business", name: "Enzo", color: "#4aa3c7" }
+                  : { id: screenOf, name: byId.get(screenOf as Agent["id"])!.name, color: byId.get(screenOf as Agent["id"])!.color }
+            }
+            prospectionHref={screenOf === "ceo" || screenOf === "conseil_business" ? null : byId.get(screenOf as Agent["id"])!.href}
             brand={{ name: brand.name, color: brand.color, wordmarkUrl: brand.wordmarkUrl ?? null }}
             onClose={() => setScreenOf(null)}
           />

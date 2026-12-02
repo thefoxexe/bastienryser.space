@@ -39,7 +39,7 @@ const DESKS: Record<string, { x: number; z: number }> = {
 };
 const COFFEE = { x: 8.6, z: -5.2 };
 // Apparence de chaque membre de l'équipe (peau, cheveux, et quelques détails).
-type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; cloth?: number; necklace?: boolean; tucked?: boolean };
+type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; cloth?: number; necklace?: boolean; tucked?: boolean; gamer?: boolean };
 const LOOKS: Record<string, Look> = {
   chercheur: { skin: 0xf2d2b6, hair: 0x6b4423, female: true },
   analyste: { skin: 0xf0c9a5, hair: 0x3b2a1e },
@@ -48,7 +48,8 @@ const LOOKS: Record<string, Look> = {
   courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
   community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
   conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
-  conseil_business: { skin: 0xe2b48c, hair: 0x1c1612, beard: true, glasses: true },
+  // Enzo joue à un jeu de voiture sur sa console, manette en main.
+  conseil_business: { skin: 0xe2b48c, hair: 0x1c1612, beard: true, glasses: true, gamer: true },
 };
 // Canapés : ceux qui n'ont rien à faire s'y posent (et Florian les laisse tranquilles).
 const SOFA_SEATS: { pos: V2; yaw: number }[] = [
@@ -223,6 +224,8 @@ class Person {
   queued = false;
   /** Tasse de café à la main (de la machine jusqu'au retour à son poste). */
   cup: THREE.Group | null = null;
+  /** Manette tenue à deux mains quand il est assis (Enzo). */
+  pad: THREE.Group | null = null;
   presence: "present" | "lunch" | "away" = "present";
   lunchSeat = 0;
   lingerUntil = 0;
@@ -242,7 +245,7 @@ class Person {
     skin: number,
     hair: number,
     seat: V2,
-    opts: { mullet?: boolean; tucked?: boolean; necklace?: boolean; suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
+    opts: { gamer?: boolean; mullet?: boolean; tucked?: boolean; necklace?: boolean; suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean; fringe?: boolean; mustache?: number; stubble?: number } = {},
   ) {
     this.pos = { ...seat };
     const mat = (c: number, r = 0.75) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
@@ -322,6 +325,27 @@ class Person {
       cup.visible = false;
       this.arms[1].elbow.add(cup);
       this.cup = cup;
+    }
+    if (opts.gamer) {
+      // Manette blanche tenue devant lui, à hauteur des mains.
+      const pad = new THREE.Group();
+      const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.4 });
+      const black = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.5 });
+      const body = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.045, 0.1, 2, 0.02), white);
+      const touch = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.005, 0.04), black);
+      touch.position.set(0, 0.025, -0.01);
+      pad.add(body, touch);
+      for (const side of [-1, 1]) {
+        const grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), white);
+        grip.scale.set(1, 0.7, 1.4);
+        grip.position.set(side * 0.085, -0.008, 0.04);
+        pad.add(grip);
+      }
+      pad.position.set(0, 0.12, 0.36);
+      pad.rotation.x = -0.5;
+      pad.visible = false;
+      this.torso.add(pad);
+      this.pad = pad;
     }
     this.head.position.y = 0.72;
     const neck = cap(0.05, 0.06, skinM);
@@ -605,6 +629,18 @@ class Person {
         ar.elbow.rotation.set(-0.35, 0, 0);
       }
       if (this.mode !== "whip") this.head.rotation.y = this.mode === "walk" ? 0 : Math.sin(t * 0.6) * 0.5;
+    }
+    if (this.pad) {
+      this.pad.visible = this.mode === "sit";
+      if (this.mode === "sit" && !(this.attention && t < this.attention.until)) {
+        // Manette en main : avant-bras rapprochés, pouces qui s'agitent, il se penche dans les virages.
+        for (const [a, side] of [[al, 1], [ar, -1]] as const) {
+          a.shoulder.rotation.set(-0.55, 0, side * -0.18);
+          a.elbow.rotation.set(-1.05 + Math.sin(t * 13 + side) * 0.04, side * 0.25, 0);
+        }
+        this.head.rotation.set(0.08, 0, 0);
+        this.torso.rotation.z = Math.sin(t * 0.9) * 0.09;
+      } else this.torso.rotation.z = 0;
     }
     if (this.cup?.visible && this.mode !== "sit" && this.mode !== "eat" && this.mode !== "relax") {
       // Tasse à la main, avant-bras levé ; de temps en temps une gorgée.
@@ -986,6 +1022,82 @@ function boardTexture(data: BoardData, accent: string) {
 }
 
 /** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
+/** Jeu de voiture vu de derrière (route en perspective, immeubles, compteur), redessiné 10 fois par seconde. */
+function gameScreen() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 146;
+  const x = c.getContext("2d")!;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  let last = 0;
+  const draw = (t: number) => {
+    const W = 256;
+    const H = 146;
+    const horizon = 58;
+    const sky = x.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, "#f08a4b");
+    sky.addColorStop(1, "#f7c56b");
+    x.fillStyle = sky;
+    x.fillRect(0, 0, W, horizon);
+    // Immeubles qui défilent
+    for (let i = 0; i < 12; i++) {
+      const bx = ((i * 37 - t * 20) % 300 + 300) % 300 - 30;
+      const bh = 14 + ((i * 53) % 30);
+      x.fillStyle = i % 2 ? "#5b3d5e" : "#6e4a68";
+      x.fillRect(bx, horizon - bh, 26, bh);
+    }
+    x.fillStyle = "#3d6b3a";
+    x.fillRect(0, horizon, W, H - horizon);
+    // Route en perspective qui serpente
+    const curve = Math.sin(t * 0.6) * 40;
+    for (let y = horizon; y < H; y += 2) {
+      const k = (y - horizon) / (H - horizon);
+      const half = 8 + k * 120;
+      const cx = W / 2 + curve * (1 - k) * (1 - k);
+      x.fillStyle = "#47494d";
+      x.fillRect(cx - half, y, half * 2, 2);
+      if (Math.floor(k * 20 - t * 8) % 2 === 0) {
+        x.fillStyle = "#c9c9c9";
+        x.fillRect(cx - half - 3, y, 3, 2);
+        x.fillRect(cx + half, y, 3, 2);
+        x.fillStyle = "#f2f2f2";
+        x.fillRect(cx - 1 - k * 2, y, 2 + k * 4, 2);
+      }
+    }
+    // Voiture vue de derrière
+    const carX = W / 2 - 22 + Math.sin(t * 0.6 + 0.4) * 6;
+    x.fillStyle = "#c62f2f";
+    x.fillRect(carX, 112, 44, 18);
+    x.fillStyle = "#e14a3d";
+    x.fillRect(carX + 7, 102, 30, 12);
+    x.fillStyle = "#1c2330";
+    x.fillRect(carX + 10, 104, 24, 7);
+    x.fillStyle = "#ffcf5a";
+    x.fillRect(carX + 3, 118, 7, 4);
+    x.fillRect(carX + 34, 118, 7, 4);
+    x.fillStyle = "#111";
+    x.fillRect(carX - 2, 126, 9, 8);
+    x.fillRect(carX + 37, 126, 9, 8);
+    // Compteur
+    x.fillStyle = "rgba(0,0,0,0.45)";
+    x.fillRect(W - 62, H - 24, 56, 18);
+    x.fillStyle = "#fff";
+    x.font = "bold 12px -apple-system, sans-serif";
+    x.fillText(`${Math.round(118 + Math.sin(t * 0.8) * 24)} km/h`, W - 58, H - 11);
+    tex.needsUpdate = true;
+  };
+  draw(0);
+  return {
+    tex,
+    tick: (t: number) => {
+      if (t - last < 0.1) return;
+      last = t;
+      draw(t);
+    },
+  };
+}
+
 /** Fond d'écran des ordinateurs : l'outil interne de l'entreprise, à ses couleurs et avec son logo. */
 function screenWallpaper(brand: Brand, wordmark: HTMLImageElement | null) {
   const c = document.createElement("canvas");
@@ -1337,7 +1449,8 @@ export function createOffice(
   // Fond d'écran des ordinateurs aux couleurs de l'entreprise (logo ajouté dès qu'il est chargé).
   let wallTex = screenWallpaper(init.brand, null);
   const applyWall = () => {
-    for (const m of deskScreens.values()) {
+    for (const [id, m] of deskScreens) {
+      if (id === "conseil_business") continue;
       m.color.setHex(0x000000);
       m.map = wallTex;
       m.emissiveMap = wallTex;
@@ -1422,6 +1535,17 @@ export function createOffice(
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
   deskScreens.set("ceo", ceoDesk.screen);
+  // L'écran d'Enzo : son jeu de voiture, animé.
+  const game = gameScreen();
+  {
+    const m = deskScreens.get("conseil_business");
+    if (m) {
+      m.color.setHex(0x000000);
+      m.map = game.tex;
+      m.emissiveMap = game.tex;
+      m.needsUpdate = true;
+    }
+  }
   for (const m of ceoDesk.pick) {
     m.userData.desk = "ceo";
     deskPicks.push(m);
@@ -2296,6 +2420,7 @@ export function createOffice(
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
     deliver(t);
+    game.tick(t);
     animateHearts(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {

@@ -10,6 +10,15 @@ type AgentId = (typeof AGENTS)[number];
 
 /** Ce qu'affiche l'ordinateur d'un agent dans le bureau 3D : ses vraies données, relues toutes les quelques secondes. */
 export async function GET(req: Request) {
+  try {
+    return await screen(req);
+  } catch (e) {
+    console.error("office/screen", e);
+    return NextResponse.json({ error: e instanceof Error ? e.message : "erreur" }, { status: 500 });
+  }
+}
+
+async function screen(req: Request) {
   if (!(await isAdmin())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const agent = new URL(req.url).searchParams.get("agent") as AgentId | null;
   if (!agent || !AGENTS.includes(agent)) return NextResponse.json({ error: "agent inconnu" }, { status: 400 });
