@@ -18,7 +18,7 @@ export type BoardData = { id: string; title: string; kpis: { label: string; valu
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board"; id: string } | null;
 
-type Mode = "sit" | "walk" | "stand" | "talk" | "eat";
+type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip";
 type V2 = { x: number; z: number };
 
 // ---------------------------------------------------------------------------
@@ -38,15 +38,20 @@ const DESKS: Record<string, { x: number; z: number }> = {
   conseil_business: { x: -5.7, z: 2.4 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
-// Dehors : parking devant le bureau (voitures nez vers le bâtiment), route derrière, entrée à l'avant droite.
-const ENTRANCE = { x: 6.3, z: 4.3 };
-const WALK_Z = 5.0;
-const PARK_Z = 7.0;
-const SPOTS = [-9.6, -7.3, -5.0, -2.7, -0.4, 1.9, 4.2];
-const CEO_SPOT = 8.4;
-const LANE_IN = 9.8;
-const LANE_OUT = 11.0;
+// Entrée principale : porte dans le mur du fond, entre le bureau du CEO et Léa.
+const DOOR = { x: -2.9, w: 1.2 };
+const DOOR_IN = { x: DOOR.x, z: -6.4 };
+const DOOR_OUT = { x: DOOR.x, z: -7.8 };
+// Derrière le bâtiment (presque invisible depuis la caméra) : petit parking de 3 places et route d'accès.
+const BACK_WALK_Z = -8.4;
+const PARK_Z = -10.6;
+const CAR_SPOTS = [-1.2, 1.4, 4.0];
+const LANE_IN = -13.4;
+const LANE_OUT = -14.6;
 const ROAD_END = 34;
+// Covoiturage : 3 voitures pour l'équipe. Emma vient à pied.
+const CAR_OF: Record<string, number> = { chercheur: 0, analyste: 0, commercial: 1, courrier: 1, conseil_web: 2, conseil_business: 2 };
+const WALK_FROM = { x: 13, z: BACK_WALK_Z };
 const TABLE = { x: -1.7, z: 1.3 };
 // Grande table : 8 places pour le repas de midi (position assise, regard vers le centre).
 const TABLE_RADIUS = 1.05;
@@ -117,6 +122,16 @@ class Person {
   onLeave: (() => void) | null = null;
   /** Incrémenté à chaque changement de présence : annule une arrivée ou un départ en cours. */
   token = 0;
+  /** Florian : marche raide, mains dans le dos, fouet à la main quand il sévit. */
+  tyrant = false;
+  whip: THREE.Group | null = null;
+  whipK = 0;
+  /** Sursaut quand il prend un coup de fouet (0 à 1). */
+  joltK = 0;
+  jolt = 0;
+  /** Heures de ses dernières pauses café (Florian les compte). */
+  coffee: number[] = [];
+  lastWhip = 0;
   presence: "present" | "lunch" | "away" = "present";
   lunchSeat = 0;
   lingerUntil = 0;
@@ -248,7 +263,15 @@ class Person {
       this.head.rotation.set(0, 0, 0);
     };
     reset();
-    if (this.mode === "walk") {
+    if (this.mode === "walk" && this.tyrant) {
+      // Pas militaire : jambes raides, buste droit, menton levé.
+      const s = Math.sin(t * 7);
+      l.hip.rotation.x = s * 0.38;
+      r.hip.rotation.x = -s * 0.38;
+      l.knee.rotation.x = Math.max(0, -s) * 0.25;
+      r.knee.rotation.x = Math.max(0, s) * 0.25;
+      this.head.rotation.x = -0.1;
+    } else if (this.mode === "walk") {
       const s = Math.sin(t * 9);
       l.hip.rotation.x = s * 0.55;
       r.hip.rotation.x = -s * 0.55;
@@ -310,6 +333,13 @@ class Person {
       this.head.rotation.x = 0.18 - bite * 0.12;
       this.head.rotation.y = Math.sin(t * 0.35) * 0.4 * (1 - bite);
       lean = 0.05;
+    } else if (this.mode === "whip") {
+      // Lève le bras, puis claque le fouet vers l'avant.
+      const k = this.whipK;
+      ar.shoulder.rotation.x = k < 0.45 ? -2.8 * (k / 0.45) : -2.8 + 2.2 * Math.min(1, (k - 0.45) / 0.12);
+      ar.elbow.rotation.x = -0.3;
+      this.head.rotation.x = 0.15;
+      lean = k > 0.45 && k < 0.7 ? 0.12 : 0;
     } else if (this.mode === "talk") {
       al.shoulder.rotation.x = -0.3 + Math.sin(t * 3) * 0.25;
       al.elbow.rotation.x = -0.9;
@@ -320,6 +350,21 @@ class Person {
       al.shoulder.rotation.z = -0.06;
       ar.shoulder.rotation.z = 0.06;
       this.head.rotation.y = Math.sin(t * 0.8) * 0.2;
+    }
+    if (this.tyrant && this.mode !== "sit" && this.mode !== "eat") {
+      // Mains jointes dans le dos (le bras droit tient le fouet quand il frappe).
+      const arms = this.mode === "whip" ? [al] : [al, ar];
+      for (const a of arms) {
+        const side = a === al ? 1 : -1;
+        a.shoulder.rotation.set(0.45, 0, side * 0.32);
+        a.elbow.rotation.set(0.95, 0, 0);
+      }
+      if (this.mode !== "whip") this.head.rotation.y = this.mode === "walk" ? 0 : Math.sin(t * 0.6) * 0.5;
+    }
+    if (this.joltK > 0) {
+      hipsY += 0.14 * this.joltK * Math.abs(Math.sin(t * 30));
+      this.head.rotation.x -= 0.35 * this.joltK;
+      lean -= 0.18 * this.joltK;
     }
     this.hips.position.y = hipsY;
     this.torso.rotation.x = lean;
@@ -720,15 +765,14 @@ export function createOffice(
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
-  // Un peu de recul : on voit le bureau, le parking et la route où arrivent les voitures.
-  camera.position.set(7.4, 15.2, 23.4);
+  camera.position.set(6.2, 9.4, 12.4);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(-0.6, 0.2, 1.6);
+  controls.target.set(-0.8, 0.9, -2.4);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
   controls.minDistance = 10;
-  controls.maxDistance = 32;
+  controls.maxDistance = 24;
   controls.minPolarAngle = 0.45;
   controls.maxPolarAngle = 1.12;
   controls.minAzimuthAngle = -0.9;
@@ -788,23 +832,24 @@ export function createOffice(
   floor.receiveShadow = true;
   world.add(floor);
 
-  // Dehors : sol, parking avec ses places, route à deux voies, entrée.
+  // Dehors : sol ; derrière le bâtiment, un petit parking de 3 places et la route d'accès.
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(90, 60), themed("ground", 0.95));
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.012, 4);
+  ground.position.set(0, -0.012, -4);
   ground.receiveShadow = true;
   world.add(ground);
-  const lot = new THREE.Mesh(new THREE.PlaneGeometry(21, 4.4), themed("asphalt", 0.9));
+  const lot = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 4.2), themed("asphalt", 0.9));
   lot.rotation.x = -Math.PI / 2;
-  lot.position.set(-0.6, -0.008, PARK_Z + 0.2);
-  lot.receiveShadow = true;
+  lot.position.set(1.4, -0.008, PARK_Z);
   const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 3.4), themed("road", 0.9));
   road.rotation.x = -Math.PI / 2;
   road.position.set(0, -0.006, (LANE_IN + LANE_OUT) / 2);
-  road.receiveShadow = true;
-  world.add(lot, road);
+  const path = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.3), themed("asphalt", 0.9));
+  path.rotation.x = -Math.PI / 2;
+  path.position.set(DOOR.x, -0.007, -7.95);
+  world.add(lot, road, path);
   const paint = new THREE.MeshBasicMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.8 });
-  for (const x of [...SPOTS, CEO_SPOT]) {
+  for (const x of CAR_SPOTS) {
     for (const sx of [-1, 1]) {
       const line = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 3.6), paint);
       line.rotation.x = -Math.PI / 2;
@@ -812,15 +857,9 @@ export function createOffice(
       world.add(line);
     }
   }
-  for (let x = -44; x < 44; x += 3) {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.08), paint);
-    dash.rotation.x = -Math.PI / 2;
-    dash.position.set(x, -0.003, (LANE_IN + LANE_OUT) / 2);
-    world.add(dash);
-  }
-  // Entrée : paillasson et deux bacs de plantes de part et d'autre
+  // Paillasson de l'entrée, côté intérieur
   const mat = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.02, 0.8, 2, 0.01), new THREE.MeshStandardMaterial({ color: 0x2c2a28, roughness: 1 }));
-  mat.position.set(ENTRANCE.x, 0.012, ENTRANCE.z);
+  mat.position.set(DOOR.x, 0.012, -6.55);
   world.add(mat);
   // Lames de parquet
   for (let i = -10; i <= 10; i += 0.8) {
@@ -833,10 +872,45 @@ export function createOffice(
   ceoRug.position.set(-7.1, 0.01, -4.6);
   ceoRug.receiveShadow = true;
   world.add(ceoRug);
-  const wallBack = new THREE.Mesh(new RoundedBoxGeometry(20.4, 3.6, 0.3, 2, 0.06), themed("wall", 0.95));
-  wallBack.position.set(0, 1.8, -7.15);
-  wallBack.receiveShadow = true;
-  world.add(wallBack);
+  // Mur du fond, percé de la porte d'entrée principale (montants et linteau).
+  const doorL = DOOR.x - DOOR.w / 2;
+  const doorR = DOOR.x + DOOR.w / 2;
+  const wallBackL = new THREE.Mesh(new RoundedBoxGeometry(doorL + 10.2, 3.6, 0.3, 2, 0.06), themed("wall", 0.95));
+  wallBackL.position.set((doorL - 10.2) / 2, 1.8, -7.15);
+  const wallBackR = new THREE.Mesh(new RoundedBoxGeometry(10.2 - doorR, 3.6, 0.3, 2, 0.06), themed("wall", 0.95));
+  wallBackR.position.set((doorR + 10.2) / 2, 1.8, -7.15);
+  const lintel = new THREE.Mesh(new RoundedBoxGeometry(DOOR.w, 1.2, 0.3, 2, 0.04), themed("wall", 0.95));
+  lintel.position.set(DOOR.x, 3.0, -7.15);
+  for (const w of [wallBackL, wallBackR, lintel]) {
+    w.receiveShadow = true;
+    world.add(w);
+  }
+  const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5, metalness: 0.4 });
+  for (const x of [doorL, doorR]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 0.34), doorFrameMat);
+    post.position.set(x, 1.2, -7.15);
+    world.add(post);
+  }
+  const head = new THREE.Mesh(new THREE.BoxGeometry(DOOR.w + 0.08, 0.08, 0.34), doorFrameMat);
+  head.position.set(DOOR.x, 2.4, -7.15);
+  world.add(head);
+  // Petite enseigne lumineuse « Entrée » au-dessus de la porte
+  const signCanvas = document.createElement("canvas");
+  signCanvas.width = 256;
+  signCanvas.height = 64;
+  const sc = signCanvas.getContext("2d")!;
+  sc.fillStyle = "#1d1f22";
+  sc.fillRect(0, 0, 256, 64);
+  sc.fillStyle = "#f4f1ea";
+  sc.font = "600 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  sc.textAlign = "center";
+  sc.textBaseline = "middle";
+  sc.fillText("ENTRÉE", 128, 34);
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.22), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
+  sign.position.set(DOOR.x, 2.62, -6.98);
+  world.add(sign);
   const wallLeft = new THREE.Mesh(new RoundedBoxGeometry(0.3, 3.6, 11.9, 2, 0.06), themed("wall", 0.95));
   wallLeft.position.set(-10.15, 1.8, -1.25);
   wallLeft.receiveShadow = true;
@@ -1090,26 +1164,58 @@ export function createOffice(
   ceo.root.rotation.y = 0;
   scene.add(ceo.root);
   people.set("ceo", ceo);
-  // Voitures : celle du CEO est toujours garée devant l'entrée ; celles des agents arrivent et repartent.
-  const cars = new Map<string, Car>();
-  const ceoCar = new Car(0x202326, { x: CEO_SPOT, z: PARK_Z }, Math.PI);
-  scene.add(ceoCar.group);
-  const carColor = new Map<string, number>();
-  const spotOf = (person: Person) => ({ x: SPOTS[person.lunchSeat % SPOTS.length], z: PARK_Z });
-  const parkedCar = (person: Person) => {
-    let car = cars.get(person.id);
-    if (!car) {
-      car = new Car(carColor.get(person.id) ?? 0x888888, spotOf(person), Math.PI);
-      scene.add(car.group);
-      cars.set(person.id, car);
+
+  // Florian, le tyran originel : il ne travaille pas, il surveille.
+  const florian = new Person("florian", 0x3d4047, SKINS[3], 0x8d8d8d, { x: 2, z: AISLE_Z }, { suit: true });
+  florian.tyrant = true;
+  florian.root.scale.setScalar(1.06);
+  florian.root.visible = false;
+  florian.mode = "stand";
+  florian.lingerUntil = Number.POSITIVE_INFINITY;
+  {
+    const whip = new THREE.Group();
+    const leather = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 0.6 });
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.26, 10), leather);
+    handle.position.y = -0.38;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.5, 0),
+      new THREE.Vector3(0, -0.75, 0.12),
+      new THREE.Vector3(0, -1.0, 0.4),
+      new THREE.Vector3(0, -1.1, 0.8),
+      new THREE.Vector3(0, -1.05, 1.15),
+    ]);
+    const lash = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.012, 6), leather);
+    whip.add(handle, lash);
+    whip.visible = false;
+    florian.arms[1].elbow.add(whip);
+    florian.whip = whip;
+  }
+  scene.add(florian.root);
+  people.set("florian", florian);
+  // Voitures (3, en covoiturage) : garées derrière le bâtiment quand au moins un passager est au bureau.
+  type Ride = { car: Car; state: "arriving" | "parked" | "leaving"; waiting: (() => void)[] };
+  const rides = new Map<number, Ride>();
+  const carColors = [0x3b5b7a, 0x8a5a3c, 0x4f6b58];
+  const carPos = (g: number) => ({ x: CAR_SPOTS[g], z: PARK_Z });
+  const carDoor = (g: number) => ({ x: CAR_SPOTS[g] + 1.15, z: PARK_Z - 0.4 });
+  const dropCar = (car: Car) => scene.remove(car.group);
+  const parkRide = (g: number) => {
+    const existing = rides.get(g);
+    if (existing && existing.state !== "leaving") {
+      existing.state = "parked";
+      existing.car.path = [];
+      existing.car.pos = carPos(g);
+      existing.car.yaw = 0;
+      existing.car.place();
+      return existing;
     }
-    car.path = [];
-    car.onDone = null;
-    car.pos = spotOf(person);
-    car.yaw = Math.PI;
-    car.place();
-    return car;
+    const car = new Car(carColors[g], carPos(g), 0);
+    scene.add(car.group);
+    const ride: Ride = { car, state: "parked", waiting: [] };
+    rides.set(g, ride);
+    return ride;
   };
+
   // Une seule voiture à la fois sur la route : la suivante part quand la précédente est garée (ou partie).
   let roadQueue: Promise<void> = Promise.resolve();
   const onRoad = (fn: (release: () => void) => void) => {
@@ -1128,11 +1234,54 @@ export function createOffice(
         }),
     );
   };
-  const removeCar = (id: string) => {
-    const car = cars.get(id);
-    if (!car) return;
-    scene.remove(car.group);
-    cars.delete(id);
+
+  /** Fait venir la voiture du groupe ; `then` est appelé quand elle est garée (tout de suite si elle l'est déjà). */
+  const rideIn = (g: number, then: () => void) => {
+    const ride = rides.get(g);
+    if (ride?.state === "parked") return then();
+    if (ride?.state === "arriving") return void ride.waiting.push(then);
+    const fresh: Ride = { car: new Car(carColors[g], { x: ROAD_END, z: LANE_IN }, -Math.PI / 2), state: "arriving", waiting: [then] };
+    rides.set(g, fresh);
+    onRoad((release) => {
+      if (rides.get(g) !== fresh) return release();
+      const spot = carPos(g);
+      scene.add(fresh.car.group);
+      fresh.car.path = [
+        { x: spot.x + 2.8, z: LANE_IN },
+        { x: spot.x + 0.9, z: PARK_Z - 2.1, slow: true },
+        { x: spot.x, z: PARK_Z - 1.0, slow: true },
+        { x: spot.x, z: PARK_Z, slow: true },
+      ];
+      fresh.car.onDone = () => {
+        release();
+        fresh.state = "parked";
+        // Les passagers descendent l'un après l'autre.
+        fresh.waiting.splice(0).forEach((cb, i) => window.setTimeout(cb, 600 + i * 1400));
+      };
+    });
+  };
+
+  /** La voiture repart quand plus aucun de ses passagers n'est au bureau. */
+  const rideOut = (g: number) => {
+    const ride = rides.get(g);
+    if (!ride || ride.state !== "parked") return;
+    const stillThere = [...people.values()].some((x) => CAR_OF[x.id] === g && (x.presence !== "away" || x.root.visible));
+    if (stillThere) return;
+    ride.state = "leaving";
+    onRoad((release) => {
+      if (rides.get(g) !== ride) return release();
+      const spot = carPos(g);
+      ride.car.path = [
+        { x: spot.x, z: PARK_Z - 1.9, slow: true, reverse: true },
+        { x: spot.x + 1.8, z: LANE_OUT, slow: true },
+        { x: ROAD_END, z: LANE_OUT },
+      ];
+      ride.car.onDone = () => {
+        dropCar(ride.car);
+        if (rides.get(g) === ride) rides.delete(g);
+        release();
+      };
+    });
   };
 
   function syncAgents(list: EngineAgent[]) {
@@ -1145,7 +1294,6 @@ export function createOffice(
         person = new Person(a.id, new THREE.Color(a.color).getHex(), SKINS[(i + 1) % SKINS.length], HAIRS[(i + 2) % HAIRS.length], seatOf(a.id));
         person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
         person.lunchSeat = i % LUNCH_SEATS.length;
-        carColor.set(a.id, new THREE.Color(a.color).getHex());
         scene.add(person.root);
         people.set(a.id, person);
         fresh = true;
@@ -1164,11 +1312,12 @@ export function createOffice(
 
   const lunchSpot = (person: Person) => LUNCH_SEATS[person.lunchSeat];
 
-  /** Arrivée en voiture, départ, repas : le personnage suit son emploi du temps. */
+  /** Arrivée par l'entrée principale, départ le soir, repas : le personnage suit son emploi du temps. */
   function setPresence(person: Person, presence: Person["presence"], instant: boolean) {
     const before = person.presence;
     person.presence = presence;
     const token = ++person.token;
+    const g = CAR_OF[person.id];
     plates[person.lunchSeat].visible = false;
     person.onArrive = null;
     person.onLeave = null;
@@ -1182,6 +1331,9 @@ export function createOffice(
       person.mode = spot ? "eat" : "sit";
       if (spot) plates[person.lunchSeat].visible = true;
     };
+    // Chemin dehors : de sa voiture (ou du bout de la rue pour qui vient à pied) jusqu'à la porte.
+    const outside = g === undefined ? [WALK_FROM] : [carDoor(g), { x: carDoor(g).x, z: BACK_WALK_Z }];
+    const toDoor = [{ x: DOOR.x, z: BACK_WALK_Z }, DOOR_OUT, DOOR_IN];
 
     if (presence === "away") {
       if (instant || reduced || before === "away" || !person.root.visible) {
@@ -1189,15 +1341,13 @@ export function createOffice(
         person.path = [];
         person.mode = "sit";
         person.pos = seatOf(person.id);
-        removeCar(person.id);
+        if (g !== undefined) rideOut(g);
         return;
       }
-      // Fin de journée : il rejoint l'entrée, marche jusqu'à sa voiture, monte et s'en va.
+      // 17 h 30 : il sort par l'entrée principale et rejoint la voiture (ou la rue).
       window.setTimeout(() => {
         if (person.token !== token) return;
-        const spot = spotOf(person);
-        const door = { x: spot.x + 1.15, z: PARK_Z + 0.4 };
-        person.path = [...route(person.pos, ENTRANCE), { x: ENTRANCE.x, z: WALK_Z }, { x: door.x, z: WALK_Z }, door];
+        person.path = [...route(person.pos, DOOR_IN), DOOR_OUT, { x: DOOR.x, z: BACK_WALK_Z }, ...[...outside].reverse()];
         person.after = "leave";
         person.mode = "walk";
         person.onLeave = () => {
@@ -1205,21 +1355,9 @@ export function createOffice(
           person.root.visible = false;
           person.mode = "sit";
           person.pos = seatOf(person.id);
-          const car = cars.get(person.id) ?? parkedCar(person);
-          onRoad((release) => {
-            if (person.token !== token) return release();
-            car.path = [
-              { x: spot.x, z: PARK_Z + 2.0, slow: true, reverse: true },
-              { x: spot.x + 1.8, z: LANE_OUT, slow: true },
-              { x: ROAD_END, z: LANE_OUT },
-            ];
-            car.onDone = () => {
-              removeCar(person.id);
-              release();
-            };
-          });
+          if (g !== undefined) window.setTimeout(() => rideOut(g), 900);
         };
-      }, Math.random() * 20000);
+      }, Math.random() * 15000);
       return;
     }
 
@@ -1234,40 +1372,27 @@ export function createOffice(
     }
 
     if (instant || reduced) {
-      parkedCar(person);
+      if (g !== undefined) parkRide(g);
       placeAt();
       return;
     }
 
-    // Le matin : sa voiture arrive par la route, se gare, il descend et entre dans le bureau.
+    // Le matin : il arrive (en voiture par l'arrière, ou à pied), passe la porte d'entrée et va à son poste.
     person.root.visible = false;
-    window.setTimeout(() => onRoad((release) => {
-      if (person.token !== token) return release();
-      const spot = spotOf(person);
-      removeCar(person.id);
-      const car = new Car(carColor.get(person.id) ?? 0x888888, { x: ROAD_END, z: LANE_IN }, -Math.PI / 2);
-      scene.add(car.group);
-      cars.set(person.id, car);
-      car.path = [
-        { x: spot.x + 2.8, z: LANE_IN },
-        { x: spot.x + 0.9, z: PARK_Z + 2.1, slow: true },
-        { x: spot.x, z: PARK_Z + 1.0, slow: true },
-        { x: spot.x, z: PARK_Z, slow: true },
-      ];
-      car.onDone = () => {
-        release();
-        window.setTimeout(() => {
-          if (person.token !== token) return;
-          const door = { x: spot.x + 1.15, z: PARK_Z + 0.4 };
-          const target = dest();
-          person.root.visible = true;
-          person.pos = { ...door };
-          person.path = [{ x: door.x, z: WALK_Z }, { x: ENTRANCE.x, z: WALK_Z }, ENTRANCE, ...route(ENTRANCE, target ? target.seat : seatOf(person.id))];
-          person.after = target ? "eat" : "sit";
-          person.mode = "walk";
-        }, 700);
-      };
-    }), Math.random() * 8000);
+    const walkIn = () => {
+      if (person.token !== token) return;
+      const target = dest();
+      person.root.visible = true;
+      person.pos = { ...outside[0] };
+      person.path = [...outside.slice(1), ...toDoor, ...route(DOOR_IN, target ? target.seat : seatOf(person.id))];
+      person.after = target ? "eat" : "sit";
+      person.mode = "walk";
+    };
+    window.setTimeout(() => {
+      if (person.token !== token) return;
+      if (g === undefined) walkIn();
+      else rideIn(g, walkIn);
+    }, Math.random() * 8000);
   }
 
   syncAgents(init.agents);
@@ -1289,7 +1414,7 @@ export function createOffice(
 
   // Vie de bureau : café, réunion à deux, détente — seulement pour ceux qui n'ont rien à faire.
   function life(now: number) {
-    const free = [...people.values()].filter((x) => x.id !== "ceo" && x.presence === "present" && (x.status === "idle" || x.status === "waiting") && x.mode === "sit" && now > x.nextIdleAt);
+    const free = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian" && x.root.visible && x.presence === "present" && (x.status === "idle" || x.status === "waiting") && x.mode === "sit" && now > x.nextIdleAt);
     if (!free.length) return;
     const a = free[Math.floor(Math.random() * free.length)];
     a.nextIdleAt = now + 30 + Math.random() * 40;
@@ -1301,11 +1426,147 @@ export function createOffice(
       send(partner, { x: TABLE.x + 0.6, z: TABLE.z + 2.1 }, "linger", 11, -Math.PI / 2);
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
     } else if (r < 0.8) {
+      a.coffee = [...a.coffee.filter((c) => now - c < 600), now];
       send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 7, Math.PI);
       window.setTimeout(() => say(a.id, "Pause café", 2500), 4200);
     } else {
       send(a, { x: LOUNGE.x - 0.6 + Math.random() * 1.2, z: LOUNGE.z - 0.1 }, "linger", 9, 0);
     }
+  }
+
+  // Florian : arrive avec le premier, part avec le dernier, inspecte les postes et fouette les mous.
+  const PATROL: V2[] = [
+    { x: 0.5, z: AISLE_Z },
+    { x: 5.5, z: AISLE_Z },
+    { x: -2.6, z: -0.6 },
+    { x: 6.8, z: -0.6 },
+    { x: 3, z: 3.2 },
+  ];
+  const BARK = ["Au travail !", "On se réveille !", "Moins de café, plus de résultats.", "Je ne te paie pas pour rêver."];
+  const OK = ["Hm. Continue.", "Bien.", "Je t'ai à l'œil."];
+  let florianBusy = false;
+  let florianStarted = false;
+  // Mou : pas en train de travailler, ou déjà allé au moins deux fois au café en 10 minutes. Pas deux coups en 2 minutes.
+  const lazy = (x: Person) => {
+    const now = performance.now() / 1000;
+    if (x.lastWhip && now - x.lastWhip < 120) return false;
+    return x.status === "idle" || x.status === "waiting" || x.coffee.filter((c) => now - c < 600).length >= 2;
+  };
+  function tyrant(now: number) {
+    const team = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian");
+    const open = team.some((x) => x.root.visible);
+    if (!florianStarted) {
+      florianStarted = true;
+      if (open) {
+        florian.root.visible = true;
+        florian.pos = { ...PATROL[0] };
+        florian.mode = "stand";
+        florian.lingerUntil = now + 2;
+      }
+    }
+    if (reduced) return;
+    if (!open && florian.root.visible && florian.after !== "leave") {
+      // Plus personne : il s'en va lui aussi.
+      florianBusy = false;
+      florian.whip!.visible = false;
+      florian.path = [...route(florian.pos, DOOR_IN), DOOR_OUT, { x: DOOR.x, z: BACK_WALK_Z }, WALK_FROM];
+      florian.after = "leave";
+      florian.mode = "walk";
+      florian.onLeave = () => {
+        florian.root.visible = false;
+        florian.mode = "stand";
+        florian.after = "linger";
+      };
+      return;
+    }
+    if (open && !florian.root.visible) {
+      // Premier arrivé, premier surveillé : il entre par la porte principale.
+      florian.root.visible = true;
+      florian.pos = { ...WALK_FROM };
+      florian.path = [{ x: DOOR.x, z: BACK_WALK_Z }, DOOR_OUT, DOOR_IN, ...route(DOOR_IN, PATROL[0])];
+      florian.after = "linger";
+      florian.lingerUntil = 2;
+      florian.faceYaw = 0;
+      florian.mode = "walk";
+      return;
+    }
+    if (!open || florianBusy || florian.mode === "walk" || florian.mode === "whip" || now < florian.lingerUntil) return;
+
+    // À son poste ou à traîner (café, détente) : tous inspectables, sauf ceux qui marchent ou mangent.
+    const seated = team.filter((x) => x.root.visible && x.presence === "present" && (x.mode === "sit" || x.mode === "stand" || x.mode === "talk"));
+    const slackers = seated.filter(lazy);
+    if (!seated.length || Math.random() < 0.25) {
+      const spot = PATROL[Math.floor(Math.random() * PATROL.length)];
+      send(florian, spot, "linger", 3 + Math.random() * 3, Math.random() * Math.PI * 2 - Math.PI);
+      return;
+    }
+    const target = slackers.length && Math.random() < 0.6 ? slackers[Math.floor(Math.random() * slackers.length)] : seated[Math.floor(Math.random() * seated.length)];
+    const atDesk = target.mode === "sit";
+    const seat = atDesk ? seatOf(target.id) : target.pos;
+    // Derrière sa chaise, ou juste à côté de lui s'il traîne à la machine à café.
+    const behind = atDesk ? { x: seat.x + 0.25, z: seat.z - 0.75 } : { x: seat.x + 0.75, z: seat.z + 0.55 };
+    florianBusy = true;
+    // Jugé dès qu'il le repère ; pris en faute, il ne bouge plus jusqu'à l'arrivée de Florian.
+    const guilty = lazy(target);
+    const freeze = () => {
+      target.nextIdleAt = Number.POSITIVE_INFINITY;
+      if (!atDesk) target.lingerUntil = Number.POSITIVE_INFINITY;
+    };
+    const unfreeze = (pause: number) => {
+      const now2 = performance.now() / 1000;
+      target.nextIdleAt = now2 + pause;
+      if (target.lingerUntil === Number.POSITIVE_INFINITY) target.lingerUntil = now2;
+    };
+    // Repéré : il ne bouge plus tant que Florian n'est pas passé.
+    freeze();
+    send(florian, behind, "linger", 6, Math.atan2(seat.x - behind.x, seat.z - behind.z));
+    florian.onArrive = () => {
+      florian.mode = "stand";
+      target.attention = { x: behind.x, z: behind.z, until: performance.now() / 1000 + 4 };
+      window.setTimeout(() => {
+        if (!florian.root.visible) {
+          unfreeze(10);
+          return (florianBusy = false);
+        }
+        if (guilty && target.mode !== "walk" && target.mode !== "eat" && target.root.visible && target.presence === "present") {
+          // Il sort le fouet.
+          const t0 = performance.now() / 1000;
+          florian.mode = "whip";
+          florian.whip!.visible = true;
+          chatCb?.("florian", BARK[Math.floor(Math.random() * BARK.length)]);
+          const tick = window.setInterval(() => {
+            const k = (performance.now() / 1000 - t0) / 1.6;
+            florian.whipK = Math.min(1, k);
+            if (k >= 0.55 && !target.jolt) {
+              target.jolt = performance.now() / 1000;
+              target.lastWhip = target.jolt;
+            }
+            if (k >= 1) {
+              window.clearInterval(tick);
+              florian.whip!.visible = false;
+              florian.mode = "stand";
+              florian.lingerUntil = performance.now() / 1000 + 2;
+              florianBusy = false;
+              target.coffee = [];
+              unfreeze(120);
+              // Retour au poste, et vite.
+              if (target.mode !== "sit") send(target, seatOf(target.id), "sit");
+              chatCb?.(target.id, "Aïe ! J'y retourne.");
+              window.setTimeout(() => {
+                chatCb?.("florian", null);
+                chatCb?.(target.id, null);
+              }, 3000);
+            }
+          }, 30);
+        } else {
+          unfreeze(20);
+          chatCb?.("florian", OK[Math.floor(Math.random() * OK.length)]);
+          window.setTimeout(() => chatCb?.("florian", null), 2500);
+          florian.lingerUntil = performance.now() / 1000 + 1.5;
+          florianBusy = false;
+        }
+      }, 1800);
+    };
   }
 
   // Interaction : survol et clic sur un personnage
@@ -1410,7 +1671,8 @@ export function createOffice(
     const t = nowMs / 1000;
     life(t);
 
-    for (const car of [...cars.values()]) if (car.path.length) car.step(dt);
+    for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
+    tyrant(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {
         const target = person.path[0];
@@ -1455,9 +1717,13 @@ export function createOffice(
             }
           }
         }
-      } else if ((person.mode === "stand" || person.mode === "talk") && t > person.lingerUntil) {
+      } else if (person.id !== "florian" && (person.mode === "stand" || person.mode === "talk") && t > person.lingerUntil) {
         if (person.presence === "lunch") send(person, lunchSpot(person).seat, "eat");
         else send(person, person.id === "ceo" ? CEO.seat : seatOf(person.id), "sit");
+      }
+      if (person.jolt) {
+        person.joltK = Math.max(0, 1 - (t - person.jolt) / 0.8);
+        if (!person.joltK) person.jolt = 0;
       }
       person.root.position.set(person.pos.x, 0, person.pos.z);
       person.root.rotation.y = person.yaw;
@@ -1527,7 +1793,7 @@ export function createOffice(
     handoff: (from, to, text) => {
       const person = people.get(from);
       const other = people.get(to);
-      if (!person || person.mode !== "sit" || person.presence !== "present" || (other && other.presence !== "present") || reduced) return;
+      if (!person || person.mode !== "sit" || !person.root.visible || person.presence !== "present" || (other && other.presence !== "present") || reduced) return;
       const target = visitOf(to);
       const otherPos = other ? other.pos : CEO.seat;
       // Il se tourne vers la personne à qui il apporte son travail.

@@ -249,12 +249,13 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
           if (!l.visible || focused) return null;
-          const a = l.id === "ceo" ? null : byId.get(l.id as Agent["id"]);
+          const a = l.id === "ceo" || l.id === "florian" ? null : byId.get(l.id as Agent["id"]);
+          const tag = l.id === "florian" ? "Florian · le tyran" : "Bastien · CEO";
           const text = chat[l.id];
           return (
             <div
               key={l.id}
-              className={cn("pointer-events-none absolute z-10 flex -translate-x-1/2 flex-col items-center gap-1", a ? "-translate-y-full" : "translate-y-[52px]")}
+              className={cn("pointer-events-none absolute z-10 flex -translate-x-1/2 flex-col items-center gap-1", a || l.id === "florian" ? "-translate-y-full" : "translate-y-[52px]")}
               style={{ left: l.x, top: l.y }}
             >
               {text ? (
@@ -267,7 +268,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
                 )}
               >
                 {a ? <span className="size-1.5 rounded-full" style={{ background: STATUS[a.status].color }} /> : null}
-                {a ? a.name : "Bastien · CEO"}
+                {a ? a.name : tag}
               </span>
             </div>
           );
