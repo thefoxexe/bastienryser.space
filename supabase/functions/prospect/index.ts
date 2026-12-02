@@ -480,9 +480,9 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
     await log(db, "chercheur", s.business_id, `Liste de recherches préparée : ${n} métiers × villes.`);
   }
 
-  // Réserve suffisante (5 jours d'envois devant soi) : Léa ne cherche pas, pour ne pas accumuler des données inutiles.
+  // Réserve suffisante (5 jours d'envois devant soi) : Léa ralentit, une recherche toutes les 2 heures de travail au plus.
   const { count: stock } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).in("status", ["new", "qualified"]);
-  if (!manual && (stock ?? 0) >= s.daily_limit * STOCK_DAYS) return 0;
+  const slow = (stock ?? 0) >= s.daily_limit * STOCK_DAYS;
 
   // Budget : 900 recherches par mois (part gratuite de Google).
   const day = zurich().day;
@@ -495,6 +495,7 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
   const progress = workdayProgress(schedule);
   const allowedSoFar = schedule.always ? Math.ceil((dailyBudget * (zurich().hour * 60 + zurich().minute + 10)) / 1440) : Math.ceil((dailyBudget * (progress.done + 10)) / progress.total);
   if (!manual && dayCalls >= allowedSoFar) return 0;
+  if (!manual && slow && dayCalls >= Math.ceil((progress.done + 1) / 120)) return 0;
   if (dayCalls >= dailyBudget) return 0;
 
   const { data: q } = await db
@@ -564,9 +565,9 @@ async function discover(db: SupabaseClient, s: Settings, key: string, customers:
 
 /** Analyste (gratuit) : lit le site, trouve l'e-mail, garde un extrait pour le commercial. */
 async function readSites(db: SupabaseClient, s: Settings, customers: string[], deadline: number, max: number, manual = false) {
-  // Assez d'entreprises prêtes pour Salma (3 jours d'envois) : Marc attend.
+  // Assez d'entreprises prêtes pour Salma (3 jours d'envois) : Marc ralentit, un site par passage.
   const { count: ready } = await db.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", s.business_id).eq("status", "qualified");
-  if (!manual && (ready ?? 0) >= s.daily_limit * 3) return 0;
+  if (!manual && (ready ?? 0) >= s.daily_limit * 3) max = 1;
   const { data: list } = await db
     .from("prospects")
     .select("id, name, website, domain")

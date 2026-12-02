@@ -221,6 +221,8 @@ class Person {
   lastWhip = 0;
   /** Dans la file devant le CEO (Florian le laisse tranquille). */
   queued = false;
+  /** Tasse de café à la main (de la machine jusqu'au retour à son poste). */
+  cup: THREE.Group | null = null;
   presence: "present" | "lunch" | "away" = "present";
   lunchSeat = 0;
   lingerUntil = 0;
@@ -304,6 +306,22 @@ class Person {
       shoulder.add(elbow);
       this.torso.add(shoulder);
       this.arms.push({ shoulder, elbow });
+    }
+    {
+      // Petite tasse blanche avec son anse, café visible dedans ; cachée tant qu'il n'est pas allé au café.
+      const cup = new THREE.Group();
+      const porcelain = new THREE.MeshStandardMaterial({ color: 0xf6f4ef, roughness: 0.35 });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.085, 16), porcelain);
+      const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.036, 16), new THREE.MeshStandardMaterial({ color: 0x4a2c1a, roughness: 0.4 }));
+      coffee.rotation.x = -Math.PI / 2;
+      coffee.position.y = 0.036;
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.007, 6, 12), porcelain);
+      handle.position.set(0.048, 0, 0);
+      cup.add(body, coffee, handle);
+      cup.position.set(0, -0.35, 0.05);
+      cup.visible = false;
+      this.arms[1].elbow.add(cup);
+      this.cup = cup;
     }
     this.head.position.y = 0.72;
     const neck = cap(0.05, 0.06, skinM);
@@ -580,6 +598,14 @@ class Person {
         ar.elbow.rotation.set(-0.35, 0, 0);
       }
       if (this.mode !== "whip") this.head.rotation.y = this.mode === "walk" ? 0 : Math.sin(t * 0.6) * 0.5;
+    }
+    if (this.cup?.visible && this.mode !== "sit" && this.mode !== "eat" && this.mode !== "relax") {
+      // Tasse à la main, avant-bras levé ; de temps en temps une gorgée.
+      const sip = Math.pow(Math.max(0, Math.sin(t * 0.7)), 10);
+      ar.shoulder.rotation.set(-0.7 - sip * 0.35, 0, 0.15);
+      ar.elbow.rotation.set(-1.55 - sip * 0.5, 0, 0);
+      this.cup.rotation.x = -(ar.shoulder.rotation.x + ar.elbow.rotation.x);
+      if (sip > 0.3) this.head.rotation.x -= sip * 0.25;
     }
     if (this.joltK > 0) {
       hipsY += 0.14 * this.joltK * Math.abs(Math.sin(t * 30));
@@ -1678,6 +1704,7 @@ export function createOffice(
     person.presence = presence;
     const token = ++person.token;
     const g = CAR_OF[person.id];
+    if (person.cup) person.cup.visible = false;
     if (person.queued) leaveLine(person);
     leaveSofa(person);
     plates[person.lunchSeat].visible = false;
@@ -1848,7 +1875,12 @@ export function createOffice(
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
     } else if (r < 0.55) {
       a.coffee = [...a.coffee.filter((c) => now - c < 600), now];
-      send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 7, Math.PI);
+      send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 9, Math.PI);
+      // Il se sert : la tasse apparaît dans sa main à la machine, et le suit jusqu'à son poste.
+      a.onArrive = () => {
+        a.mode = "stand";
+        if (a.cup) a.cup.visible = true;
+      };
       window.setTimeout(() => say(a.id, "Pause café", 2500), 4200);
     }
   }
@@ -2210,6 +2242,7 @@ export function createOffice(
           } else if (person.after === "sit") {
             person.mode = "sit";
             person.yaw = 0;
+            if (person.cup) person.cup.visible = false;
           } else if (person.after === "relax") {
             person.mode = "relax";
             person.yaw = person.sofa !== null ? SOFA_SEATS[person.sofa].yaw : Math.PI;

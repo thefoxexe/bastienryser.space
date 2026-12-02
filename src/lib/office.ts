@@ -171,7 +171,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
 
   const agents: Agent[] = [
     agent("chercheur", {
-      status: !prospecting || !placesReady ? "off" : lea?.level === "error" && recent(lea.created_at) ? "alert" : calls >= 900 || stockFull ? "idle" : "working",
+      status: !prospecting || !placesReady ? "off" : lea?.level === "error" && recent(lea.created_at) ? "alert" : calls >= 900 ? "idle" : "working",
       today: !prospecting
         ? "Attend l'activation de la prospection"
         : !placesReady
@@ -179,18 +179,18 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
           : calls >= 900
             ? "Quota gratuit du mois atteint : reprend le 1er"
             : stockFull
-              ? `Réserve pleine (${pendingRead + qualified} entreprises en attente) : reprend quand il en faut`
+              ? `Réserve pleine (${pendingRead + qualified} en attente) : elle avance tranquillement, une recherche de temps en temps`
             : `${plural(found24, "entreprise trouvée", "entreprises trouvées")} en 24 h · ${callsToday} recherche${callsToday > 1 ? "s" : ""} aujourd'hui · ${calls}/900 ce mois`,
       lastAt: lea?.created_at ?? null,
       href: `${href}/recherches`,
       handoff: "analyste",
     }),
     agent("analyste", {
-      status: !prospecting ? "off" : pendingRead > 0 && !readyFull ? "working" : "idle",
+      status: !prospecting ? "off" : pendingRead > 0 ? "working" : "idle",
       today: !prospecting
         ? "En pause"
         : readyFull
-          ? `${qualified} entreprises prêtes pour Salma : il attend qu'elle en ait besoin`
+          ? `${qualified} entreprises prêtes pour Salma : il lit un site de temps en temps${pendingRead ? ` (${pendingRead} en file)` : ""}`
           : pendingRead
             ? `${pendingRead} site${pendingRead > 1 ? "s" : ""} à lire · ${qualified} entreprise${qualified > 1 ? "s" : ""} prête${qualified > 1 ? "s" : ""}`
             : `File vide · ${qualified} entreprises prêtes pour la commerciale`,
@@ -210,7 +210,8 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
       handoff: "courrier",
     }),
     agent("courrier", {
-      status: !prospecting || !mailReady ? "off" : mailError ? "alert" : recent(noah?.created_at ?? null) ? "working" : "idle",
+      // Il surveille la boîte en continu pendant ses heures : c'est son travail.
+      status: !prospecting || !mailReady ? "off" : mailError ? "alert" : "working",
       today: !prospecting || !mailReady ? "En pause" : replies24 ? `${plural(replies24, "réponse triée", "réponses triées")} en 24 h` : "Surveille la boîte : aucune réponse en 24 h",
       lastAt: noah?.created_at ?? null,
       href: `${href}/boite`,
