@@ -26,12 +26,14 @@ const DESKS: Record<string, { x: number; z: number }> = {
   commercial: { x: 4.6, z: -4.4 },
   courrier: { x: 1.5, z: 0.9 },
   community: { x: 4.6, z: 0.9 },
-  // Les deux conseillers, côte à côte devant, près de la table de réunion.
-  conseil_web: { x: -1.6, z: 0.9 },
-  conseil_business: { x: -4.4, z: 0.9 },
+  // Les deux conseillers, dans leur bureau vitré à l'avant gauche.
+  conseil_web: { x: -8.3, z: 2.4 },
+  conseil_business: { x: -5.7, z: 2.4 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
-const TABLE = { x: -7.2, z: 1.7 };
+const TABLE = { x: -1.7, z: 1.3 };
+// Bureau des conseillers : x < -4 et z > -1, porte dans la paroi de droite.
+const ADVISORS_ROOM = { door: { x: -4, z: 0.3 } };
 const LOUNGE = { x: 8.2, z: 1.2 };
 
 const seatOf = (id: string): V2 => {
@@ -46,10 +48,14 @@ const visitOf = (id: string): V2 => {
 
 function route(from: V2, to: V2): V2[] {
   const inCeo = (p: V2) => p.x < -4.1 && p.z < -2;
+  const inAdv = (p: V2) => p.x < -4 && p.z > -1;
+  const d = ADVISORS_ROOM.door;
   const pts: V2[] = [];
   if (inCeo(from)) pts.push({ x: CEO.door.x, z: -3.2 }, CEO.door, { x: CEO.door.x, z: AISLE_Z });
+  else if (inAdv(from)) pts.push({ x: d.x - 0.9, z: d.z }, d, { x: d.x + 0.5, z: d.z }, { x: d.x + 0.5, z: AISLE_Z });
   else pts.push({ x: from.x, z: AISLE_Z });
   if (inCeo(to)) pts.push({ x: CEO.door.x, z: AISLE_Z }, CEO.door, { x: CEO.door.x, z: -3.2 });
+  else if (inAdv(to)) pts.push({ x: d.x + 0.5, z: AISLE_Z }, { x: d.x + 0.5, z: d.z }, d, { x: d.x - 0.9, z: d.z });
   else pts.push({ x: to.x, z: AISLE_Z });
   pts.push(to);
   return pts;
@@ -717,10 +723,25 @@ export function createOffice(
   const glassB2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.6, 0.04), glassMat);
   glassB2.position.set(-4.3, 1.3, -2.1);
   world.add(glassA, glassB1, glassB2);
+  // Bureau des conseillers : paroi vitrée côté couloir et côté open space, porte à droite
+  const advBack = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 0.04), glassMat);
+  advBack.position.set(-7, 1.3, -1.0);
+  const advSide1 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.6, 0.85), glassMat);
+  advSide1.position.set(-4, 1.3, -0.575);
+  const advSide2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.6, 3.85), glassMat);
+  advSide2.position.set(-4, 1.3, 2.675);
+  world.add(advBack, advSide1, advSide2);
+  const advRug = new THREE.Mesh(new RoundedBoxGeometry(5.4, 0.02, 4.6, 2, 0.01), new THREE.MeshStandardMaterial({ color: dark ? 0x34302c : 0xe9e1d4, roughness: 0.95 }));
+  advRug.position.set(-7, 0.012, 2.0);
+  advRug.receiveShadow = true;
+  world.add(advRug);
   for (const [x, z, w, d] of [
     [-4, -4.6, 0.06, 5],
     [-8, -2.1, 4.2, 0.06],
     [-4.3, -2.1, 0.6, 0.06],
+    [-7, -1.0, 6, 0.06],
+    [-4, -0.575, 0.06, 0.85],
+    [-4, 2.675, 0.06, 3.85],
   ]) {
     const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), frameMat);
     top.position.set(x, 2.6, z);
