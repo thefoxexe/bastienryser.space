@@ -1112,6 +1112,10 @@ export type OfficeEngine = {
   setAgents: (agents: EngineAgent[]) => void;
   /** Plein écran : la caméra recule pour montrer tout le bureau d'un coup. */
   setRoomy: (roomy: boolean) => void;
+  /** Rapproche (facteur < 1) ou éloigne (> 1) la caméra. */
+  zoom: (factor: number) => void;
+  /** Revient à la vue d'ensemble. */
+  recenter: (roomy: boolean) => void;
   setScreen: (data: ScreenData) => void;
   setBoards: (boards: BoardData[]) => void;
   /** Zoom sur un tableau (null = vue d'ensemble). */
@@ -1151,8 +1155,13 @@ export function createOffice(
   controls.target.set(-0.8, 0.9, -2.4);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.enablePan = false;
-  controls.minDistance = 10;
+  // Se déplacer dans le bureau : deux doigts (ou clic droit) pour glisser, pincer (ou molette en plein écran) pour zoomer.
+  controls.enablePan = true;
+  controls.screenSpacePanning = false;
+  controls.panSpeed = 0.9;
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+  controls.minDistance = 6;
   controls.maxDistance = 24;
   controls.minPolarAngle = 0.45;
   controls.maxPolarAngle = 1.12;
@@ -2482,7 +2491,19 @@ export function createOffice(
       // Aperçu : léger mouvement de caméra, comme filmé à l'épaule.
       camera.position.set(-4.4 + Math.sin(t * 0.25) * 0.2, 2.7 + Math.sin(t * 0.33) * 0.06, -1.2);
       camera.lookAt(controls.target);
-    } else if (!anim && !focused) controls.update();
+    } else if (!anim && !focused) {
+      controls.update();
+      // On reste au-dessus du bureau : le point visé ne sort pas des murs.
+      const tg = controls.target;
+      const cx = Math.min(9, Math.max(-9.5, tg.x));
+      const cz = Math.min(4.5, Math.max(-6.8, tg.z));
+      const cy = Math.min(1.6, Math.max(0, tg.y));
+      if (cx !== tg.x || cz !== tg.z || cy !== tg.y) {
+        const shift = new THREE.Vector3(cx - tg.x, cy - tg.y, cz - tg.z);
+        tg.add(shift);
+        camera.position.add(shift);
+      }
+    }
     renderer.render(scene, camera);
 
     if (labelCb && nowMs - lastLabels > 33) {
@@ -2504,7 +2525,10 @@ export function createOffice(
       if (preview) return;
       const dir = camera.position.clone().sub(controls.target);
       const dist = roomy ? 25 : 18.4;
-      controls.maxDistance = roomy ? 28 : 24;
+      controls.maxDistance = roomy ? 30 : 24;
+      // En plein écran, la page ne défile plus : tous les gestes vont au bureau (pincer, glisser à deux doigts, molette).
+      controls.enableZoom = roomy;
+      renderer.domElement.style.touchAction = roomy ? "none" : "pan-y";
       // Après un zoom sur un tableau, on revient à la vue d'ensemble avant de reculer.
       if (focused) {
         focused = null;
@@ -2513,6 +2537,19 @@ export function createOffice(
         controls.target.copy(home.target);
       }
       animateTo(controls.target.clone().add(dir.setLength(dist)), controls.target.clone());
+    },
+    zoom: (factor) => {
+      if (preview || focused) return;
+      controls.autoRotate = false;
+      const dir = camera.position.clone().sub(controls.target);
+      const len = Math.min(controls.maxDistance, Math.max(controls.minDistance, dir.length() * factor));
+      animateTo(controls.target.clone().add(dir.setLength(len)), controls.target.clone());
+    },
+    recenter: (roomy) => {
+      if (preview || focused) return;
+      const target = new THREE.Vector3(-0.8, 0.9, -2.4);
+      const pos = new THREE.Vector3(6.2, 9.4, 12.4).sub(target).setLength(roomy ? 25 : 18.4).add(target);
+      animateTo(pos, target);
     },
     setScreen: (data) => {
       screenTex.dispose();

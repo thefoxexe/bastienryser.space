@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Send, Settings2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
 import { presenceOf, type Schedule } from "@/lib/schedule";
@@ -122,6 +122,15 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   // Plein écran : vrai plein écran du navigateur, ou à défaut (iPhone) la scène étendue à toute la fenêtre.
   const stage = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
+  // Écran tactile (iPad, téléphone) : les gestes rappelés en plein écran ne sont pas les mêmes qu'à la souris.
+  const [touch, setTouch] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia("(pointer: coarse)");
+    const update = () => setTouch(m.matches);
+    update();
+    m.addEventListener("change", update);
+    return () => m.removeEventListener("change", update);
+  }, []);
   useEffect(() => {
     const onChange = () => setFull(!!document.fullscreenElement && document.fullscreenElement === stage.current);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
@@ -330,6 +339,28 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           >
             <ArrowLeft className="size-3.5" /> {BOARD_NAMES[focused] ?? "Tableau"} · retour au bureau
           </button>
+        ) : null}
+
+        {/* Se déplacer : zoom, recentrer, et le rappel des gestes */}
+        {!focused && !screenOf ? (
+          <div className="absolute bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] right-[max(0.75rem,calc(env(safe-area-inset-right)+0.5rem))] z-20 flex flex-col items-end gap-1.5">
+            <div className="flex overflow-hidden rounded-full bg-surface/90 shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur">
+              <button type="button" onClick={() => engine.current?.zoom(0.8)} className="grid size-8 place-items-center hover:bg-fill" aria-label="Zoomer">
+                <Plus className="size-4" />
+              </button>
+              <button type="button" onClick={() => engine.current?.zoom(1.25)} className="grid size-8 place-items-center hover:bg-fill" aria-label="Dézoomer">
+                <Minus className="size-4" />
+              </button>
+              <button type="button" onClick={() => engine.current?.recenter(full)} className="grid size-8 place-items-center hover:bg-fill" aria-label="Recentrer">
+                <Locate className="size-4" />
+              </button>
+            </div>
+            {full ? (
+              <span className="rounded-full bg-surface/80 px-2.5 py-1 text-[10px] text-muted backdrop-blur">
+                {touch ? "Un doigt : tourner · deux doigts : se déplacer et zoomer" : "Glisser : tourner · clic droit : se déplacer · molette : zoomer"}
+              </span>
+            ) : null}
+          </div>
         ) : null}
 
         {screenOf && (screenOf === "ceo" || STAFF_NAME[screenOf] || byId.get(screenOf as Agent["id"])) ? (
