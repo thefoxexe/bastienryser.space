@@ -737,7 +737,7 @@ Deno.serve(async (req) => {
         .single();
       if (error || !p) return json({ ok: false, error: "Préparation impossible." });
       const subject = "Test d'envoi depuis Bastien's Space";
-      const bodyText = "Bonjour,\n\nCeci est un e-mail de test envoyé par Sofia, la commerciale de ton panel, depuis la boîte de prospection.\n\nRéponds simplement à ce message : ta réponse doit apparaître dans Prospection → Boîte mail, classée par Noah, avec une notification sur ton téléphone.";
+      const bodyText = "Bonjour,\n\nCeci est un e-mail de test envoyé par Salma, la commerciale de ton panel, depuis la boîte de prospection.\n\nRéponds simplement à ce message : ta réponse doit apparaître dans Prospection → Boîte mail, classée par Noah, avec une notification sur ton téléphone.";
       const text = [bodyText, textSignature(s)].filter(Boolean).join("\n\n");
       const html = s.signature_html?.trim() ? htmlEmail(bodyText, s.signature_html, null) : null;
       const messageId = await sendMail(box, { to, subject, text, html, unsubscribeUrl: stopUrl(p.stop_token) });

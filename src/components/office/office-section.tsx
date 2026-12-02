@@ -5,16 +5,13 @@ import { metricSeries } from "@/lib/metrics";
 import { officeState } from "@/lib/office";
 import type { BusinessWithLogo } from "@/lib/types";
 import { wallBoards } from "./boards";
-import { Office3D } from "./office-3d";
+import { Office3D, OfficePreview } from "./office-3d";
 
 /** Logos complets, version claire pour le mur sombre (fichiers du panel). */
 const WORDMARKS: Record<string, string> = { cantia: "/brands/cantia-light.png" };
 
-/**
- * Le bureau 3D d'un business : son argent net, sa prospection, ses posts et ses recherches Google,
- * et l'équipe d'agents qui travaille pour lui. Tous les chiffres sont ceux de ce business uniquement.
- */
-export async function OfficeSection({ business }: { business: BusinessWithLogo }) {
+/** Données du bureau d'un business : état des agents, argent net, tableaux muraux, enseigne. */
+export async function loadOffice(business: BusinessWithLogo) {
   const businesses = await listBusinesses();
   const [office, cash, metrics, visits, clicks, impressions] = await Promise.all([
     officeState(business.slug),
@@ -38,13 +35,26 @@ export async function OfficeSection({ business }: { business: BusinessWithLogo }
     },
     office.stats,
   );
-  return (
-    <Office3D
-      initial={office}
-      boards={boards}
-      // Argent net (encaissé moins frais et charges) de ce business seulement.
-      money={{ allTime: cash.windows.allTime.net, month: cash.windows.month.net, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value), business: business.name }}
-      brand={{ name: business.name, color: business.color, logoUrl: business.logo_url, wordmarkUrl: WORDMARKS[business.slug] ?? null }}
-    />
-  );
+  return {
+    office,
+    boards,
+    // Argent net (encaissé moins frais et charges) de ce business seulement.
+    money: { allTime: cash.windows.allTime.net, month: cash.windows.month.net, mrr: cash.mrr, cumulative: cash.cumulative.map((p) => p.value), business: business.name },
+    brand: { name: business.name, color: business.color, logoUrl: business.logo_url, wordmarkUrl: WORDMARKS[business.slug] ?? null },
+  };
+}
+
+/**
+ * Le bureau 3D d'un business : son argent net, sa prospection, ses posts et ses recherches Google,
+ * et l'équipe d'agents qui travaille pour lui. Tous les chiffres sont ceux de ce business uniquement.
+ */
+export async function OfficeSection({ business }: { business: BusinessWithLogo }) {
+  const d = await loadOffice(business);
+  return <Office3D initial={d.office} boards={d.boards} money={d.money} brand={d.brand} />;
+}
+
+/** Aperçu du bureau (accueil) : vue rapprochée du CEO au travail ; un clic ouvre le vrai bureau. */
+export async function OfficePreviewSection({ business }: { business: BusinessWithLogo }) {
+  const d = await loadOffice(business);
+  return <OfficePreview href={`/b/${business.slug}`} initial={d.office} boards={d.boards} money={d.money} brand={d.brand} />;
 }

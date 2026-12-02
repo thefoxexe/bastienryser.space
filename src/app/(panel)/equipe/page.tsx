@@ -11,7 +11,7 @@ import { prospectSettings } from "@/lib/prospects";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../b/[slug]/prospection/client";
-import { AgentSwitch, KnowledgeForm } from "./client";
+import { AgentName, AgentSwitch, KnowledgeForm } from "./client";
 
 export const metadata: Metadata = { title: "Équipe" };
 
@@ -93,7 +93,7 @@ export default async function TeamPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[18px] font-semibold">{a.name}</h2>
+                    <AgentName id={a.id} name={a.name} />
                     <span className="text-[14px] text-muted">{a.role}</span>
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-fill px-2.5 py-0.5 text-[12px] font-medium">
                       <span className={cn("size-2 rounded-full", st.dot)} /> {st.label}

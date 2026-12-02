@@ -42,7 +42,7 @@ export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: Offic
 export const AGENT_META: Record<AgentId, { name: string; role: string; color: string; job: string }> = {
   chercheur: { name: "Léa", role: "Chercheuse", color: "#5b8def", job: "Cherche chaque jour des entreprises sur Google Maps (900 recherches gratuites par mois, réparties sur tous les jours)." },
   analyste: { name: "Marc", role: "Analyste", color: "#8b6fd6", job: "Lit le site de chaque entreprise trouvée, récupère l'e-mail et écarte tes clients actuels. Gratuit, sans IA." },
-  commercial: { name: "Sofia", role: "Commerciale", color: "#e0864f", job: "Rédige avec l'IA un e-mail personnalisé et une relance, puis les envoie en semaine entre 8 h et 17 h 30, à des heures variées." },
+  commercial: { name: "Salma", role: "Commerciale", color: "#e0864f", job: "Rédige avec l'IA un e-mail personnalisé et une relance, puis les envoie en semaine entre 8 h et 17 h 30, à des heures variées." },
   courrier: { name: "Noah", role: "Courrier", color: "#3fb59a", job: "Lit les réponses, les classe (intéressé, plus tard, stop…), arrête les relances et te prévient sur ton téléphone." },
   community: { name: "Emma", role: "Community manager", color: "#d9669b", job: "Publie tes posts programmés sur tous les réseaux, à l'heure prévue." },
 };
@@ -93,7 +93,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     found30,
     emails30,
   ] = await Promise.all([
-    supabase.from("agents").select("id, enabled"),
+    supabase.from("agents").select("id, enabled, name"),
     supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls").eq("enabled", true),
     Promise.all((Object.keys(AGENT_META) as AgentId[]).map(lastLog)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since)),
@@ -117,6 +117,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
 
   const enabled = new Map((agentsRes.data ?? []).map((a) => [a.id as string, a.enabled as boolean]));
   const isOn = (id: AgentId) => enabled.get(id) ?? true;
+  const names = new Map((agentsRes.data ?? []).filter((a) => a.name).map((a) => [a.id as string, a.name as string]));
   const settings = settingsRes.data ?? [];
   const prospecting = settings.length > 0;
   const mailReady = settings.some((s) => s.mail_status === "connected");
@@ -131,7 +132,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
 
   const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled">): Agent => {
     const on = isOn(id);
-    return { id, ...AGENT_META[id], enabled: on, ...rest, status: on ? rest.status : "off", today: on ? rest.today : "Éteint depuis la page Équipe" };
+    return { id, ...AGENT_META[id], name: names.get(id) ?? AGENT_META[id].name, enabled: on, ...rest, status: on ? rest.status : "off", today: on ? rest.today : "Éteint depuis la page Équipe" };
   };
 
   const agents: Agent[] = [

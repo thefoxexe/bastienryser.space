@@ -26,6 +26,17 @@ const ago = (iso: string | null) => {
   return `il y a ${Math.round(min / 1440)} j`;
 };
 
+const shorten = (t: string) => (t.length > 70 ? `${t.slice(0, 68)}…` : t);
+
+/** À qui un agent apporte son travail, d'après ce qu'il vient de faire. */
+function deliveryFor(agent: string, text: string): string | null {
+  if (agent === "chercheur") return "analyste";
+  if (agent === "analyste") return /site lu/i.test(text) ? "commercial" : null;
+  if (agent === "commercial") return /à valider|devenu client/i.test(text) ? "ceo" : null;
+  if (agent === "courrier") return "ceo";
+  return null;
+}
+
 function isDark() {
   const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   const m = bg.match(/^#([0-9a-f]{6})$/i);
@@ -76,6 +87,28 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
   const [focused, setFocused] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  const say = (id: string, text: string, ms: number) => {
+    setChat((c) => ({ ...c, [id]: text }));
+    window.setTimeout(() => setChat((c) => (c[id] === text ? Object.fromEntries(Object.entries(c).filter(([k]) => k !== id)) : c)), ms);
+  };
+  const stateRef = useRef(initial);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // Ils parlent : de temps en temps, un agent dit où il en est (ses vrais chiffres du jour).
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      const awake = stateRef.current.agents.filter((a) => a.status !== "off");
+      if (!awake.length) return;
+      const a = awake[Math.floor(Math.random() * awake.length)];
+      setChat((c) => (c[a.id] ? c : { ...c, [a.id]: shorten(a.today) }));
+      window.setTimeout(() => setChat((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== a.id))), 5500);
+    }, 14_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   // Création du moteur (chargé à la demande : three.js ne pèse que sur l'accueil).
   useEffect(() => {
@@ -140,13 +173,13 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         eng?.setBoards([prospectionBoard(next.stats)]);
         for (const a of next.agents) {
           const before = previous.current.get(a.id);
-          if (a.lastAt && a.lastAt !== before && a.handoff && a.status !== "off") {
-            eng?.handoff(a.id, a.handoff);
+          if (a.lastAt && a.lastAt !== before && a.status !== "off") {
+            // Il apporte ce qu'il vient de faire à la bonne personne : e-mails à valider et réponses au CEO,
+            // entreprises trouvées à l'analyste, sites lus à la commerciale.
             const ev = next.events.find((e) => e.agent === a.id);
-            if (ev) {
-              setChat((c) => ({ ...c, [a.id]: ev.text }));
-              window.setTimeout(() => setChat((c) => (c[a.id] === ev.text ? Object.fromEntries(Object.entries(c).filter(([k]) => k !== a.id)) : c)), 9000);
-            }
+            const target = ev ? deliveryFor(a.id, ev.text) : null;
+            if (ev && target) eng?.handoff(a.id, target, shorten(ev.text));
+            else if (ev) say(a.id, shorten(ev.text), 6000);
           }
           previous.current.set(a.id, a.lastAt);
         }
@@ -255,6 +288,19 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
               {STATUS[pickedAgent.status].label} · dernière action {ago(pickedAgent.lastAt)}
             </p>
             <p className="mt-1.5 text-[12px] text-muted">{pickedAgent.today}</p>
+            {state.events.some((e) => e.agent === pickedAgent.id) ? (
+              <ul className="mt-2 flex flex-col gap-1 border-t border-border pt-2">
+                {state.events
+                  .filter((e) => e.agent === pickedAgent.id)
+                  .slice(0, 4)
+                  .map((e, i) => (
+                    <li key={i} className="flex gap-2 text-[11px]">
+                      <span className="shrink-0 text-faint">{ago(e.at)}</span>
+                      <span className="line-clamp-2 text-muted">{e.text}</span>
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
             <div className="mt-2.5 flex items-center justify-between">
               <Link href={pickedAgent.href} className="inline-flex items-center gap-1 text-[12px] font-medium hover:underline">
                 Voir son travail <ArrowUpRight className="size-3" />
@@ -283,5 +329,60 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         </ul>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Aperçu du bureau pour l'accueil : la caméra filme le CEO à son bureau, devant l'enseigne.
+ * Toute la carte est un lien vers le vrai bureau.
+ */
+export function OfficePreview({ href, initial, money, boards, brand }: { href: string; initial: OfficeState; money: OfficeMoney; boards: BoardData[]; brand: Brand }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    let mounted: OfficeEngine | null = null;
+    import("./engine").then(({ createOffice }) => {
+      if (disposed || !host.current) return;
+      try {
+        mounted = createOffice(host.current, {
+          agents: initial.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, status: a.status })),
+          screen: screenData(money, initial),
+          dark: isDark(),
+          boards,
+          brand,
+          view: "ceo",
+        });
+        setReady(true);
+      } catch {
+        // pas de WebGL : la carte reste un simple lien
+      }
+    });
+    return () => {
+      disposed = true;
+      mounted?.dispose();
+    };
+    // Aperçu figé à l'ouverture de la page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const working = initial.agents.filter((a) => a.status === "working").length;
+  return (
+    <Link href={href} className="group relative block min-h-[260px] overflow-hidden rounded-[22px] bg-surface shadow-card">
+      <div ref={host} className="pointer-events-none absolute inset-0" />
+      {!ready ? (
+        <div className="absolute inset-0 grid place-items-center text-muted">
+          <Loader2 className="size-5 animate-spin" />
+        </div>
+      ) : null}
+      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-black/70 to-transparent p-4 pt-12 text-white">
+        <div>
+          <p className="text-[15px] font-semibold">Bureau {brand.name}</p>
+          <p className="text-[12px] text-white/75">{working ? `${working} agent${working > 1 ? "s" : ""} au travail` : "L'équipe est là"}</p>
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[12px] font-medium backdrop-blur transition group-hover:bg-white/25">
+          Entrer <ArrowUpRight className="size-3.5" />
+        </span>
+      </div>
+    </Link>
   );
 }

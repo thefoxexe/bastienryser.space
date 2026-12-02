@@ -22,7 +22,7 @@ function versus(now: number, before: number, label: string) {
 }
 
 /** L'argent, tous business confondus, en CHF : en tête de l'accueil. */
-export function CashSection({ cash, businesses }: { cash: CashOverview; businesses: BusinessWithLogo[] }) {
+export function CashSection({ cash, businesses, aside }: { cash: CashOverview; businesses: BusinessWithLogo[]; /** À côté du chiffre (moitié de la largeur), ex. l'aperçu du bureau. */ aside?: React.ReactNode }) {
   if (!cash.hasData) {
     return (
       <Card>
@@ -37,8 +37,9 @@ export function CashSection({ cash, businesses }: { cash: CashOverview; business
 
   return (
     <section className="flex flex-col gap-4">
-      {/* Le chiffre : gagné depuis toujours, et sa courbe */}
-      <Card className="grid gap-6 overflow-hidden p-5 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] lg:items-center">
+      {/* Le chiffre : gagné depuis toujours, et sa courbe (moitié de largeur quand l'aperçu du bureau est à côté) */}
+      <div className={aside ? "grid gap-4 lg:grid-cols-2" : "contents"}>
+      <Card className={aside ? "flex flex-col gap-5 overflow-hidden p-5 sm:p-6" : "grid gap-6 overflow-hidden p-5 sm:p-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] lg:items-center"}>
         <div className="flex min-w-0 flex-col gap-3">
           <span className="text-[13px] text-muted">Gagné depuis toujours</span>
           <span className="tabular font-[family-name:var(--font-display)] text-[clamp(34px,8vw,54px)] font-semibold leading-none tracking-[-0.04em]">
@@ -70,9 +71,11 @@ export function CashSection({ cash, businesses }: { cash: CashOverview; business
           </dl>
         </div>
         <div className="min-w-0">
-          <AreaChart points={cash.cumulative} format={CHF} label="Gagné, cumulé" height={200} monthly />
+          <AreaChart points={cash.cumulative} format={CHF} label="Gagné, cumulé" height={aside ? 130 : 200} monthly />
         </div>
       </Card>
+      {aside}
+      </div>
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <KpiTile label={`Cette année`} amount={w.year.net} format={CHF} hint={versus(w.year.net, w.lastYearToDate.net, `${year - 1} à date`) ?? `encaissé ${chf(w.year.income, true)}`} empty="" href="/" />

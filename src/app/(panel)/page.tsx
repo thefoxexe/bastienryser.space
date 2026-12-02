@@ -14,6 +14,7 @@ import { TodoCard } from "@/components/todo-card";
 import { listOpenTasks } from "@/lib/projects";
 import { CashSection } from "@/components/cash/cash-section";
 import { cashOverview } from "@/lib/cash";
+import { OfficePreviewSection } from "@/components/office/office-section";
 import { formatDate, formatTime, TIME_ZONE, zurichDayKey } from "@/lib/format";
 import { NETWORKS } from "@/lib/social/networks";
 import { retryTarget } from "./b/[slug]/reseaux/actions";
@@ -31,6 +32,8 @@ export default async function DashboardPage() {
     listActivity({ limit: 15 }),
   ]);
   const [cash, tasks] = await Promise.all([cashOverview(businesses), listOpenTasks({ limit: 6 })]);
+  // Le business qui a son équipe d'agents : aperçu de son bureau à côté de l'argent gagné.
+  const officeBiz = businesses.find((b) => b.modules.includes("prospection")) ?? null;
   const byId = new Map(businesses.map((b) => [b.id, b]));
   const bizMap = new Map(businesses.map((b) => [b.id, { name: b.name, color: b.color }]));
   const helloRaw = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" }).format(now);
@@ -57,7 +60,7 @@ export default async function DashboardPage() {
       />
 
       {/* L'argent d'abord : tous business, en CHF */}
-      <CashSection cash={cash} businesses={businesses} />
+      <CashSection cash={cash} businesses={businesses} aside={officeBiz ? <OfficePreviewSection business={officeBiz} /> : undefined} />
 
       {/* Tâches et journal, en un coup d'œil */}
       <div className="grid gap-6 lg:grid-cols-2 [&>*:only-child]:lg:col-span-2">

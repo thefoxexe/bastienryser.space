@@ -36,3 +36,17 @@ export async function saveKnowledge(_prev: KnowledgeState, formData: FormData): 
   revalidatePath("/equipe");
   return { ok: true };
 }
+
+/** Prénom affiché de l'agent (bureau, journaux, page Équipe). */
+export async function renameAgent(input: { id: string; name: string }) {
+  await requireAdmin();
+  const name = input.name.trim();
+  if (!(AGENTS as readonly string[]).includes(input.id)) return { error: "Agent inconnu." };
+  if (!name || name.length > 40) return { error: "Prénom entre 1 et 40 caractères." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("agents").upsert({ id: input.id, name, updated_at: new Date().toISOString() });
+  if (error) return { error: "Enregistrement impossible." };
+  revalidatePath("/equipe");
+  revalidatePath("/", "layout");
+  return {};
+}

@@ -88,6 +88,10 @@ class Person {
   pickables: THREE.Object3D[] = [];
   screen: THREE.MeshStandardMaterial | null = null;
   status: EngineAgent["status"] = "idle";
+  /** Quelqu'un vient lui parler : il lève la tête et le regarde. */
+  attention: { x: number; z: number; until: number } | null = null;
+  /** Appelé à l'arrivée d'un déplacement (remise d'un travail, discussion). */
+  onArrive: (() => void) | null = null;
 
   constructor(
     public id: string,
@@ -224,13 +228,20 @@ class Person {
         leg.hip.rotation.x = -Math.PI / 2;
         leg.knee.rotation.x = Math.PI / 2;
       }
-      const working = this.status === "working" || this.status === "alert";
+      const listening = this.attention && t < this.attention.until;
+      const working = !listening && (this.status === "working" || this.status === "alert");
       // Bras vers le clavier ; frappe rapide quand il travaille.
       al.shoulder.rotation.x = -0.75;
       ar.shoulder.rotation.x = -0.75;
       al.elbow.rotation.x = -0.75;
       ar.elbow.rotation.x = -0.75;
-      if (working) {
+      if (listening && this.attention) {
+        // Tourne la tête vers celui qui vient lui parler.
+        const want = Math.atan2(this.attention.x - this.pos.x, this.attention.z - this.pos.z) - this.yaw;
+        this.head.rotation.y = Math.max(-1.1, Math.min(1.1, want));
+        this.head.rotation.x = -0.08 + Math.sin(t * 3) * 0.03;
+        lean = -0.08;
+      } else if (working) {
         al.elbow.rotation.x += Math.sin(t * 17) * 0.09;
         ar.elbow.rotation.x += Math.sin(t * 17 + 1.7) * 0.09;
         this.head.rotation.x = 0.12 + Math.sin(t * 1.3) * 0.03;
@@ -549,7 +560,7 @@ export type OfficeEngine = {
   focus: (id: string | null) => void;
   setDark: (dark: boolean) => void;
   /** Un agent va porter son travail à un autre (ou au CEO), puis revient à son poste. */
-  handoff: (from: string, to: string) => void;
+  handoff: (from: string, to: string, text?: string) => void;
   onLabels: (cb: (labels: LabelPos[]) => void) => void;
   onPick: (cb: (pick: Pick) => void) => void;
   onChat: (cb: (id: string, text: string | null) => void) => void;
@@ -558,7 +569,7 @@ export type OfficeEngine = {
 
 export function createOffice(
   container: HTMLElement,
-  init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean; boards: BoardData[]; brand: Brand },
+  init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean; boards: BoardData[]; brand: Brand; /** « ceo » : vue rapprochée du bureau du CEO, sans contrôle (aperçu). */ view?: "full" | "ceo" },
 ): OfficeEngine {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let dark = init.dark;
@@ -593,6 +604,14 @@ export function createOffice(
   controls.autoRotateSpeed = 0.18;
   controls.enableZoom = false;
   let autoDir = 1;
+  const preview = init.view === "ceo";
+  if (preview) {
+    camera.position.set(-4.4, 2.7, -1.2);
+    controls.target.set(-7.1, 1.15, -5.1);
+    controls.enabled = false;
+    controls.autoRotate = false;
+    camera.lookAt(controls.target);
+  }
 
   // Lumières
   const hemi = new THREE.HemisphereLight(0xffffff, 0xb9a58c, p.hemi);
@@ -654,6 +673,11 @@ export function createOffice(
   wallLeft.position.set(-10.15, 1.8, -1.25);
   wallLeft.receiveShadow = true;
   world.add(wallLeft);
+  // Mur de droite : le bureau est fermé sur trois côtés (en U), ouvert vers la caméra.
+  const wallRight = new THREE.Mesh(new RoundedBoxGeometry(0.3, 3.6, 11.9, 2, 0.06), themed("wall", 0.95));
+  wallRight.position.set(10.15, 1.8, -1.25);
+  wallRight.receiveShadow = true;
+  world.add(wallRight);
   // Tableaux de statistiques aux murs (cliquables : zoom)
   const accent = init.brand.color || "#5b8def";
   type Board = { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; tex: THREE.CanvasTexture; normal: THREE.Vector3 };
@@ -965,6 +989,7 @@ export function createOffice(
     controls.autoRotate = false;
   };
   const onUp = (e: PointerEvent) => {
+    if (preview) return;
     if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -1053,6 +1078,12 @@ export function createOffice(
             person.mode = person.faceYaw !== null && Math.random() < 0.7 ? "talk" : "stand";
             if (person.faceYaw !== null) person.yaw = person.faceYaw;
             person.lingerUntil = t + (person.lingerUntil || 5);
+            if (person.onArrive) {
+              person.mode = "talk";
+              const cb = person.onArrive;
+              person.onArrive = null;
+              cb();
+            }
           }
         }
       } else if ((person.mode === "stand" || person.mode === "talk") && t > person.lingerUntil) {
@@ -1078,7 +1109,11 @@ export function createOffice(
       if (az < -0.5) autoDir = 1;
       controls.autoRotateSpeed = 0.18 * autoDir;
     }
-    if (!anim && !focused) controls.update();
+    if (preview) {
+      // Aperçu : léger mouvement de caméra, comme filmé à l'épaule.
+      camera.position.set(-4.4 + Math.sin(t * 0.25) * 0.2, 2.7 + Math.sin(t * 0.33) * 0.06, -1.2);
+      camera.lookAt(controls.target);
+    } else if (!anim && !focused) controls.update();
     renderer.render(scene, camera);
 
     if (labelCb && nowMs - lastLabels > 33) {
@@ -1119,11 +1154,24 @@ export function createOffice(
       dark = d;
       applyTheme();
     },
-    handoff: (from, to) => {
+    handoff: (from, to, text) => {
       const person = people.get(from);
-      if (!person || person.mode !== "sit") return;
+      const other = people.get(to);
+      if (!person || person.mode !== "sit" || reduced) return;
       const target = visitOf(to);
-      send(person, target, "linger", 6, to === "ceo" ? Math.PI : Math.PI * 0.85);
+      const otherPos = other ? other.pos : CEO.seat;
+      // Il se tourne vers la personne à qui il apporte son travail.
+      const face = Math.atan2(otherPos.x - target.x, otherPos.z - target.z);
+      send(person, target, "linger", 8, face);
+      person.onArrive = () => {
+        if (other) other.attention = { x: target.x, z: target.z, until: performance.now() / 1000 + 7 };
+        if (text) chatCb?.(from, text);
+        window.setTimeout(() => chatCb?.(from, null), 4200);
+        window.setTimeout(() => {
+          chatCb?.(to, to === "ceo" ? "Merci, je regarde !" : "Bien reçu, je m'en occupe.");
+          window.setTimeout(() => chatCb?.(to, null), 3200);
+        }, 4400);
+      };
     },
     onLabels: (cb) => (labelCb = cb),
     onPick: (cb) => (pickCb = cb),

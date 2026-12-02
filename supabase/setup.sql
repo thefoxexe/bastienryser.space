@@ -1807,6 +1807,13 @@ where b.id = s.business_id and b.slug = 'cantia' and s.knowledge = '';
 alter table public.prospect_settings add column if not exists signature_html text not null default '' check (length(signature_html) <= 20000);
 
 -- ===========================================================================
+-- 20261025003200_agent_names.sql
+-- ===========================================================================
+-- Prénom de chaque agent, modifiable depuis la page Équipe (la commerciale s'appelle Salma).
+alter table public.agents add column if not exists name text check (name is null or length(btrim(name)) between 1 and 40);
+update public.agents set name = 'Salma' where id = 'commercial' and name is null;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -1845,7 +1852,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025002800', 'prospection'),
   ('20261025002900', 'prospection_free'),
   ('20261025003000', 'agents'),
-  ('20261025003100', 'signature_html')
+  ('20261025003100', 'signature_html'),
+  ('20261025003200', 'agent_names')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

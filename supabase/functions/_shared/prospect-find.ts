@@ -122,7 +122,10 @@ export function pageText(html: string) {
 }
 
 function emailsIn(html: string): string[] {
+  // Adresses masquées en entités HTML (&#105;nfo&#064;…) : décodées avant la recherche.
   const decoded = html
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
     .replace(/\s*(&#64;|&#x40;|\[at\]|\(at\)|\{at\})\s*/gi, "@")
     .replace(/\s*(\[dot\]|\(dot\)|\{dot\})\s*/gi, ".")
     .replace(/%40/g, "@");
