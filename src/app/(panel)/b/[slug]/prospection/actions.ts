@@ -34,6 +34,12 @@ const settingsSchema = z.object({
   pitch: z.string().max(4000, "Proposition trop longue (4000 caractères au plus)."),
   signature: z.string().max(1000, "Signature trop longue."),
   signatureHtml: z.string().max(20000, "Signature HTML trop longue (20 000 caractères au plus).").default(""),
+  demoUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => !v || /^https:\/\/[^\s]+$/.test(v), "Le lien de la démo doit commencer par https://")
+    .default(""),
 });
 
 export async function saveSettings(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -53,6 +59,7 @@ export async function saveSettings(_prev: FormState, formData: FormData): Promis
     followup_days: [d.followup1, d.followup2].slice(0, d.followups),
     pitch: d.pitch.trim(),
     signature: d.signature.trim(),
+    demo_url: d.demoUrl || null,
     // Signature HTML : les scripts et gestionnaires d'événements sont retirés (ignorés par les messageries de toute façon).
     signature_html: d.signatureHtml
       .replace(/<script[\s\S]*?<\/script>/gi, "")

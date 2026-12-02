@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Settings2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Send, Settings2, X } from "lucide-react";
+import { countdown, useNow } from "@/components/countdown";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -278,6 +279,8 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           </button>
         ) : null}
 
+        {state.nextSendAt && !focused ? <NextMail at={state.nextSendAt} name={byId.get("commercial")?.name ?? "Salma"} /> : null}
+
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
           if (!l.visible || focused) return null;
@@ -425,5 +428,22 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
         </span>
       </div>
     </Link>
+  );
+}
+
+/** Compte à rebours du prochain e-mail, en bas à gauche du bureau. */
+function NextMail({ at, name }: { at: string; name: string }) {
+  const now = useNow();
+  const left = new Date(at).getTime() - now;
+  return (
+    <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-2.5 rounded-full bg-surface/90 py-1.5 pl-1.5 pr-3.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur">
+      <span className="grid size-7 place-items-center rounded-full bg-ink text-ink-text">
+        <Send className="size-3.5" />
+      </span>
+      <span className="text-[12px] leading-tight">
+        <span className="block text-muted">Prochain e-mail de {name}</span>
+        <span className="tabular block font-semibold">{left > 0 ? `dans ${countdown(left)}` : "part maintenant"}</span>
+      </span>
+    </div>
   );
 }

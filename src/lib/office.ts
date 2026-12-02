@@ -43,7 +43,7 @@ export type OfficeStats = {
   published30: number;
 };
 
-export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: OfficeStats; generatedAt: string };
+export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: OfficeStats; generatedAt: string; /** Heure exacte du prochain e-mail de la commerciale. */ nextSendAt?: string | null };
 
 export const AGENT_META: Record<AgentId, { name: string; role: string; color: string; job: string }> = {
   chercheur: { name: "Léa", role: "Chercheuse", color: "#5b8def", job: "Cherche chaque jour des entreprises sur Google Maps (900 recherches gratuites par mois, réparties sur tous les jours)." },
@@ -113,7 +113,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     notesRes,
   ] = await Promise.all([
     supabase.from("agents").select("id, enabled, name, schedule"),
-    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls").eq("enabled", true),
+    supabase.from("prospect_settings").select("enabled, mail_status, places_key_ref, places_calls, places_month, places_day, places_day_calls, next_send_at").eq("enabled", true),
     Promise.all((Object.keys(AGENT_META) as AgentId[]).map(lastLog)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).gte("created_at", since)),
     count(supabase.from("prospects").select("id", { count: "exact", head: true }).eq("status", "new")),
@@ -161,6 +161,8 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   };
   const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
+  const nextIso = settings.map((x) => x.next_send_at as string | null).filter(Boolean).sort()[0] ?? null;
+  const nextAt = nextIso ? new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: new Date(nextIso).getTime() - Date.now() > 20 * 3600_000 ? "short" : undefined, hour: "2-digit", minute: "2-digit" }).format(new Date(nextIso)) : null;
 
   const agent = (id: AgentId, rest: Omit<Agent, "id" | "name" | "role" | "color" | "enabled" | "schedule" | "onDuty" | "presence">): Agent => {
     const on = isOn(id);
@@ -215,7 +217,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
         ? "En pause"
         : !mailReady
           ? "Attend la boîte mail d'envoi"
-          : `${plural(sent24, "e-mail envoyé", "e-mails envoyés")} en 24 h${toReview ? ` · ${toReview} à ta validation` : ""}${!office ? " · reprend en semaine à 8 h" : ""}`,
+          : `${plural(sent24, "e-mail envoyé", "e-mails envoyés")} en 24 h${toReview ? ` · ${toReview} à ta validation` : ""}${nextAt ? ` · prochain à ${nextAt}` : !office ? " · reprend en semaine à 8 h" : ""}`,
       lastAt: sofia?.created_at ?? null,
       href: `${href}/boite`,
       handoff: "courrier",
@@ -247,5 +249,6 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     events: events.slice(0, 20),
     stats: { found30, emails30, contacted30, replies30, interested, scheduledPosts: scheduled, published30 },
     generatedAt: new Date().toISOString(),
+    nextSendAt: settings.map((x) => x.next_send_at as string | null).filter(Boolean).sort()[0] ?? null,
   };
 }

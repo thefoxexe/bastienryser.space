@@ -18,7 +18,7 @@ export type BoardData = { id: string; title: string; kpis: { label: string; valu
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board"; id: string } | null;
 
-type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip";
+type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax";
 type V2 = { x: number; z: number };
 
 // ---------------------------------------------------------------------------
@@ -38,6 +38,27 @@ const DESKS: Record<string, { x: number; z: number }> = {
   conseil_business: { x: -5.7, z: 2.4 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
+// Apparence de chaque membre de l'équipe (peau, cheveux, et quelques détails).
+type Look = { skin: number; hair: number; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean };
+const LOOKS: Record<string, Look> = {
+  chercheur: { skin: 0xf2d2b6, hair: 0x6b4423, female: true },
+  analyste: { skin: 0xf0c9a5, hair: 0x3b2a1e },
+  commercial: { skin: 0xf6dcc4, hair: 0xe6c674, female: true, eyes: 0x3d7bd9 },
+  courrier: { skin: 0xb57a52, hair: 0x5a3a22 },
+  community: { skin: 0xf2d2b6, hair: 0xa8673a, female: true },
+  conseil_web: { skin: 0x7a4a2e, hair: 0x101010 },
+  conseil_business: { skin: 0xe2b48c, hair: 0x1c1612, beard: true, glasses: true },
+};
+// Canapés : ceux qui n'ont rien à faire s'y posent (et Florian les laisse tranquilles).
+const SOFA_SEATS: { pos: V2; yaw: number }[] = [
+  { pos: { x: 7.35, z: 1.75 }, yaw: Math.PI },
+  { pos: { x: 8.2, z: 1.75 }, yaw: Math.PI },
+  { pos: { x: 9.05, z: 1.75 }, yaw: Math.PI },
+  { pos: { x: 9.35, z: -0.95 }, yaw: -Math.PI / 2 },
+  { pos: { x: 9.35, z: -0.05 }, yaw: -Math.PI / 2 },
+];
+// Le poste de Florian : une chaise près de l'entrée, d'où il voit tout l'open space.
+const FLORIAN_POST: V2 = { x: -3.55, z: -6.15 };
 // File d'attente devant le bureau du CEO : un seul parle à la fois, les autres attendent derrière.
 const CEO_QUEUE: V2[] = [
   { x: -7.2, z: -3.55 },
@@ -126,7 +147,9 @@ class Person {
   yaw = 0;
   path: V2[] = [];
   mode: Mode = "sit";
-  after: "sit" | "linger" | "eat" | "leave" = "sit";
+  after: "sit" | "linger" | "eat" | "leave" | "relax" = "sit";
+  /** Place occupée sur un canapé. */
+  sofa: number | null = null;
   /** Arrivé au bout d'un trajet « leave » (il monte dans sa voiture). */
   onLeave: (() => void) | null = null;
   /** Incrémenté à chaque changement de présence : annule une arrivée ou un départ en cours. */
@@ -162,7 +185,7 @@ class Person {
     skin: number,
     hair: number,
     seat: V2,
-    opts: { suit?: boolean } = {},
+    opts: { suit?: boolean; female?: boolean; eyes?: number; beard?: boolean; glasses?: boolean } = {},
   ) {
     this.pos = { ...seat };
     const mat = (c: number, r = 0.75) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
@@ -200,7 +223,7 @@ class Person {
 
     // Torse, bras, tête
     this.torso.position.y = 0.05;
-    const chest = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.56, 0.28, 3, 0.11), cloth);
+    const chest = new THREE.Mesh(new RoundedBoxGeometry(opts.female ? 0.41 : 0.46, 0.56, opts.female ? 0.26 : 0.28, 3, 0.11), cloth);
     chest.position.y = 0.3;
     chest.castShadow = true;
     this.torso.add(chest);
@@ -240,10 +263,44 @@ class Person {
     hairCap.position.y = 0.11;
     hairCap.rotation.x = -0.25;
     this.head.add(hairCap);
+    if (opts.female) {
+      // Cheveux longs jusqu'aux épaules, et une mèche de chaque côté du visage.
+      const long = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.42, 0.16, 3, 0.07), hairM);
+      long.position.set(0, -0.02, -0.1);
+      long.castShadow = true;
+      this.head.add(long);
+      for (const side of [-1, 1]) {
+        const lock = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.3, 0.1, 2, 0.03), hairM);
+        lock.position.set(side * 0.16, 0.0, 0.02);
+        this.head.add(lock);
+      }
+    }
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), mat(0x1a1a1a, 0.3));
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(opts.eyes ? 0.022 : 0.018, 10, 8), mat(opts.eyes ?? 0x1a1a1a, 0.3));
       eye.position.set(side * 0.06, 0.12, 0.155);
       this.head.add(eye);
+    }
+    if (opts.beard) {
+      // Petite barbe courte et moustache.
+      const beard = new THREE.Mesh(new RoundedBoxGeometry(0.27, 0.12, 0.1, 2, 0.045), hairM);
+      beard.position.set(0, 0.0, 0.11);
+      const stache = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.025, 0.03, 2, 0.01), hairM);
+      stache.position.set(0, 0.065, 0.162);
+      this.head.add(beard, stache);
+    }
+    if (opts.glasses) {
+      const frame = mat(0x1b1b1d, 0.3);
+      for (const side of [-1, 1]) {
+        const lens = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.008, 6, 18), frame);
+        lens.position.set(side * 0.062, 0.12, 0.168);
+        this.head.add(lens);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.16), frame);
+        arm.position.set(side * 0.1, 0.12, 0.09);
+        this.head.add(arm);
+      }
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.008, 0.008), frame);
+      bridge.position.set(0, 0.125, 0.17);
+      this.head.add(bridge);
     }
     this.torso.add(this.head);
     this.hips.add(this.torso);
@@ -344,6 +401,19 @@ class Person {
       this.head.rotation.x = 0.18 - bite * 0.12;
       this.head.rotation.y = Math.sin(t * 0.35) * 0.4 * (1 - bite);
       lean = 0.05;
+    } else if (this.mode === "relax") {
+      // Avachi dans le canapé, le téléphone à la main.
+      hipsY = 0.46;
+      for (const leg of [l, r]) {
+        leg.hip.rotation.x = -1.3;
+        leg.knee.rotation.x = 1.15;
+      }
+      ar.shoulder.rotation.x = -0.75;
+      ar.elbow.rotation.x = -1.3;
+      al.shoulder.rotation.x = -0.15;
+      al.shoulder.rotation.z = -0.25;
+      this.head.rotation.x = 0.3 + Math.sin(t * 0.4) * 0.05;
+      lean = -0.28;
     } else if (this.mode === "whip") {
       // Lève le bras, puis claque le fouet vers l'avant.
       const k = this.whipK;
@@ -361,6 +431,14 @@ class Person {
       al.shoulder.rotation.z = -0.06;
       ar.shoulder.rotation.z = 0.06;
       this.head.rotation.y = Math.sin(t * 0.8) * 0.2;
+    }
+    if (this.tyrant && this.mode === "sit") {
+      // À son poste : bras croisés, il balaie la salle du regard.
+      for (const [a, side] of [[al, 1], [ar, -1]] as const) {
+        a.shoulder.rotation.set(-0.45, 0, side * 0.1);
+        a.elbow.rotation.set(-1.55, side * 0.5, 0);
+      }
+      this.head.rotation.set(-0.05, Math.sin(t * 0.35) * 0.7, 0);
     }
     if (this.tyrant && this.mode !== "sit" && this.mode !== "eat") {
       // Mains jointes dans le dos (le bras droit tient le fouet quand il frappe).
@@ -1163,6 +1241,15 @@ export function createOffice(
   const lowTable = box(1.2, 0.35, 0.6, p.desk, 0.05);
   lowTable.position.set(LOUNGE.x, 0.18, LOUNGE.z - 0.5);
   world.add(lounge, loungeBack, lowTable);
+  // Second canapé le long du mur de droite, et la chaise de Florian près de l'entrée.
+  const sofa2 = box(0.9, 0.42, 2.0, dark ? 0x4a3f38 : 0xc8b8a6, 0.16);
+  sofa2.position.set(9.45, 0.28, -0.5);
+  const sofa2Back = box(0.22, 0.5, 2.0, dark ? 0x4a3f38 : 0xc8b8a6, 0.1);
+  sofa2Back.position.set(9.85, 0.66, -0.5);
+  world.add(sofa2, sofa2Back);
+  const postChair = chair(p.chair);
+  postChair.position.set(FLORIAN_POST.x, 0, FLORIAN_POST.z - 0.1);
+  world.add(postChair);
   // Tapis de l'open space, suspensions au-dessus des postes, fauteuils et bibliothèque du CEO
   const rug = new THREE.Mesh(new RoundedBoxGeometry(8.6, 0.02, 7.6, 2, 0.01), new THREE.MeshStandardMaterial({ color: dark ? 0x2f3236 : 0xe4ddd2, roughness: 0.95 }));
   rug.position.set(3.0, 0.012, -1.8);
@@ -1254,6 +1341,14 @@ export function createOffice(
   }
   scene.add(florian.root);
   people.set("florian", florian);
+
+  // Places des canapés (qui est assis où).
+  const sofaTaken = new Array<Person | null>(SOFA_SEATS.length).fill(null);
+  const leaveSofa = (x: Person) => {
+    if (x.sofa !== null && sofaTaken[x.sofa] === x) sofaTaken[x.sofa] = null;
+    x.sofa = null;
+  };
+
   // Voitures (3, en covoiturage) : garées derrière le bâtiment quand au moins un passager est au bureau.
   type Ride = { car: Car; state: "arriving" | "parked" | "leaving"; waiting: (() => void)[] };
   const rides = new Map<number, Ride>();
@@ -1353,7 +1448,8 @@ export function createOffice(
       const presence = a.presence ?? "present";
       let fresh = false;
       if (!person) {
-        person = new Person(a.id, new THREE.Color(a.color).getHex(), SKINS[(i + 1) % SKINS.length], HAIRS[(i + 2) % HAIRS.length], seatOf(a.id));
+        const look = LOOKS[a.id];
+        person = new Person(a.id, new THREE.Color(a.color).getHex(), look?.skin ?? SKINS[(i + 1) % SKINS.length], look?.hair ?? HAIRS[(i + 2) % HAIRS.length], seatOf(a.id), look ?? {});
         person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
         person.lunchSeat = i % LUNCH_SEATS.length;
         scene.add(person.root);
@@ -1381,6 +1477,7 @@ export function createOffice(
     const token = ++person.token;
     const g = CAR_OF[person.id];
     if (person.queued) leaveLine(person);
+    leaveSofa(person);
     plates[person.lunchSeat].visible = false;
     person.onArrive = null;
     person.onLeave = null;
@@ -1477,23 +1574,40 @@ export function createOffice(
 
   // Vie de bureau : café, réunion à deux, détente — seulement pour ceux qui n'ont rien à faire.
   function life(now: number) {
-    const free = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian" && x.root.visible && x.presence === "present" && (x.status === "idle" || x.status === "waiting") && x.mode === "sit" && now > x.nextIdleAt);
-    if (!free.length) return;
-    const a = free[Math.floor(Math.random() * free.length)];
-    a.nextIdleAt = now + 30 + Math.random() * 40;
-    const partner = free.find((b) => b !== a);
+    const team = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian" && x.root.visible && x.presence === "present" && !x.queued);
+    // Rien à faire (ou éteint) : il va se poser au canapé ; du travail : il revient à son poste.
+    for (const x of team) {
+      const idle = x.status === "idle" || x.status === "off";
+      if (idle && x.mode === "sit" && now > x.nextIdleAt) {
+        const free = sofaTaken.findIndex((s) => !s);
+        if (free >= 0) {
+          sofaTaken[free] = x;
+          x.sofa = free;
+          x.nextIdleAt = now + 20;
+          send(x, SOFA_SEATS[free].pos, "relax");
+        }
+      } else if (!idle && x.mode === "relax") {
+        leaveSofa(x);
+        x.nextIdleAt = now + 60 + Math.random() * 60;
+        send(x, seatOf(x.id), "sit");
+      }
+    }
+    // Ceux qui travaillent font parfois une pause café ou un point à deux (Florian compte les cafés).
+    const busy = team.filter((x) => (x.status === "working" || x.status === "waiting" || x.status === "alert") && x.mode === "sit" && now > x.nextIdleAt);
+    if (!busy.length) return;
+    const a = busy[Math.floor(Math.random() * busy.length)];
+    a.nextIdleAt = now + 60 + Math.random() * 80;
+    const partner = busy.find((b) => b !== a);
     const r = Math.random();
-    if (partner && r < 0.45) {
+    if (partner && r < 0.2) {
       partner.nextIdleAt = a.nextIdleAt;
       send(a, { x: TABLE.x - 0.6, z: TABLE.z + 2.1 }, "linger", 11, Math.PI / 2);
       send(partner, { x: TABLE.x + 0.6, z: TABLE.z + 2.1 }, "linger", 11, -Math.PI / 2);
       window.setTimeout(() => say(a.id, "On fait le point ?", 3500), 5200);
-    } else if (r < 0.8) {
+    } else if (r < 0.55) {
       a.coffee = [...a.coffee.filter((c) => now - c < 600), now];
       send(a, { x: COFFEE.x - 0.4 + Math.random() * 0.6, z: COFFEE.z + 0.1 }, "linger", 7, Math.PI);
       window.setTimeout(() => say(a.id, "Pause café", 2500), 4200);
-    } else {
-      send(a, { x: LOUNGE.x - 0.6 + Math.random() * 1.2, z: LOUNGE.z - 0.1 }, "linger", 9, 0);
     }
   }
 
@@ -1509,11 +1623,14 @@ export function createOffice(
   const OK = ["Hm. Continue.", "Bien.", "Je t'ai à l'œil."];
   let florianBusy = false;
   let florianStarted = false;
-  // Mou : pas en train de travailler, ou déjà allé au moins deux fois au café en 10 minutes. Pas deux coups en 2 minutes.
+  let nextTour = 0;
+  let tourLeft = 0;
+  // Pas deux coups en 2 minutes.
   const lazy = (x: Person) => {
     const now = performance.now() / 1000;
     if (x.lastWhip && now - x.lastWhip < 120) return false;
-    return x.status === "idle" || x.status === "waiting" || x.coffee.filter((c) => now - c < 600).length >= 2;
+    // Sans travail, il est au canapé : rien à redire. Mou = déjà deux cafés ou plus en 10 minutes.
+    return x.coffee.filter((c) => now - c < 600).length >= 2;
   };
   function tyrant(now: number) {
     const team = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian");
@@ -1522,9 +1639,10 @@ export function createOffice(
       florianStarted = true;
       if (open) {
         florian.root.visible = true;
-        florian.pos = { ...PATROL[0] };
-        florian.mode = "stand";
-        florian.lingerUntil = now + 2;
+        florian.pos = { ...FLORIAN_POST };
+        florian.yaw = 0;
+        florian.mode = "sit";
+        nextTour = now + 20 + Math.random() * 40;
       }
     }
     if (reduced) return;
@@ -1545,14 +1663,24 @@ export function createOffice(
       // Premier arrivé, premier surveillé : il entre par la porte principale.
       florian.root.visible = true;
       florian.pos = { ...WALK_FROM };
-      florian.path = [{ x: DOOR.x, z: BACK_WALK_Z }, DOOR_OUT, DOOR_IN, ...route(DOOR_IN, PATROL[0])];
-      florian.after = "linger";
-      florian.lingerUntil = 2;
-      florian.faceYaw = 0;
+      florian.path = [{ x: DOOR.x, z: BACK_WALK_Z }, DOOR_OUT, DOOR_IN, FLORIAN_POST];
+      florian.after = "sit";
       florian.mode = "walk";
+      nextTour = now + 40 + Math.random() * 40;
       return;
     }
-    if (!open || florianBusy || florian.mode === "walk" || florian.mode === "whip" || now < florian.lingerUntil) return;
+    if (!open || florianBusy || florian.mode === "walk" || florian.mode === "whip") return;
+    if (florian.mode === "sit") {
+      // Assis à son poste ; de temps en temps, il se lève pour une tournée de quelques postes.
+      if (now < nextTour) return;
+      tourLeft = 3 + Math.floor(Math.random() * 3);
+    } else if (now < florian.lingerUntil) return;
+    if (tourLeft <= 0) {
+      send(florian, FLORIAN_POST, "sit");
+      nextTour = now + 70 + Math.random() * 90;
+      return;
+    }
+    tourLeft--;
 
     // À son poste ou à traîner (café, détente) : tous inspectables, sauf ceux qui marchent ou mangent.
     const seated = team.filter((x) => x.root.visible && !x.queued && x.presence === "present" && (x.mode === "sit" || x.mode === "stand" || x.mode === "talk"));
@@ -1823,6 +1951,9 @@ export function createOffice(
           } else if (person.after === "sit") {
             person.mode = "sit";
             person.yaw = 0;
+          } else if (person.after === "relax") {
+            person.mode = "relax";
+            person.yaw = person.sofa !== null ? SOFA_SEATS[person.sofa].yaw : Math.PI;
           } else if (person.after === "eat") {
             person.mode = "eat";
             person.yaw = lunchSpot(person).yaw;

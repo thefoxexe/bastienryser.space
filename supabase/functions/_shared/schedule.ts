@@ -56,3 +56,27 @@ export function workdaysLeftInMonth(s: Schedule, d = new Date()) {
   }
   return Math.max(1, n);
 }
+
+/** Ajoute des minutes de travail (soirs, nuits, pause de midi et jours non travaillés sautés). */
+export function addWorkMinutes(s: Schedule, from: Date, minutes: number) {
+  let d = new Date(from.getTime());
+  let left = Math.max(0, minutes);
+  for (let i = 0; i < 8 * 1440 && left > 0; i++) {
+    d = new Date(d.getTime() + 60_000);
+    if (onDuty(s, d)) left -= 1;
+  }
+  // Fraction de minute restante : quelques secondes au hasard, pour que l'heure ne tombe pas pile.
+  return new Date(d.getTime() + Math.floor(Math.random() * 60) * 1000);
+}
+
+/** Début de la prochaine journée de travail (après `from`). */
+export function nextWorkStart(s: Schedule, from: Date) {
+  const start = minutes(s.start);
+  let d = new Date(Math.ceil(from.getTime() / 60_000) * 60_000);
+  for (let i = 0; i < 8 * 288; i++) {
+    const { minute } = zurichClock(d);
+    if (onDuty(s, d) && minute - start >= 0 && minute - start < 5) return d;
+    d = new Date(d.getTime() + 5 * 60_000);
+  }
+  return d;
+}

@@ -12,7 +12,7 @@ import { SUPABASE_URL } from "../_shared/env.ts";
 import { classifyReply, draftSequence } from "../_shared/prospect-ai.ts";
 import { domainOf, PlacesError, placesTest, readSite, searchPlaces } from "../_shared/prospect-find.ts";
 import { defaultSearches } from "../_shared/prospect-searches.ts";
-import { DEFAULT_SCHEDULE, onDuty, type Schedule, workdaysLeftInMonth, workdayProgress } from "../_shared/schedule.ts";
+import { addWorkMinutes, DEFAULT_SCHEDULE, nextWorkStart, onDuty, type Schedule, workdaysLeftInMonth, workdayProgress } from "../_shared/schedule.ts";
 import { fetchReplies, htmlEmail, htmlToText, type MailBox, sendMail, testMailBox } from "../_shared/prospect-mail.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, authorize, heartbeat, isAdminRequest, json, logActivity, readToken, storeToken } from "../_shared/supabase.ts";
@@ -43,6 +43,8 @@ type Settings = {
   places_day_calls: number;
   knowledge: string;
   signature_html: string | null;
+  demo_url: string | null;
+  next_send_at: string | null;
 };
 
 /** Signature en texte brut : la signature texte, sinon celle tirée de la signature HTML. */
@@ -79,12 +81,16 @@ function normName(name: string) {
 async function customerNames(db: SupabaseClient, businessId: string): Promise<string[]> {
   const { data } = await db.from("connectors").select("snapshot").eq("business_id", businessId).eq("kind", "app").maybeSingle();
   const orgs = ((data?.snapshot as { organizations?: { name?: string }[] } | null)?.organizations ?? []).map((o) => normName(o.name ?? "")).filter((n) => n.length >= 4);
-  return [...new Set(orgs)];
+  // Entreprises exclues à la main (« nom:editech ») : jamais contactées, quel que soit leur nom complet.
+  const { data: blocked } = await db.from("prospect_suppressions").select("value").eq("business_id", businessId).like("value", "nom:%");
+  const names = (blocked ?? []).map((b) => `!${normName(String(b.value).slice(4))}`).filter((n) => n.length >= 4);
+  return [...new Set([...orgs, ...names])];
 }
 
 function isCustomer(name: string, customers: string[]) {
   const n = normName(name);
   if (n.length < 4) return false;
+  if (customers.some((c) => c.startsWith("!") && ` ${n} `.includes(` ${c.slice(1)} `))) return true;
   // Égalité, ou nom contenu dans l'autre s'il est assez distinctif (au moins deux mots, 8 caractères).
   const distinctive = (x: string) => x.length >= 8 && x.includes(" ");
   return customers.some((c) => c === n || (distinctive(c) && ` ${n} `.includes(` ${c} `)) || (distinctive(n) && ` ${c} `.includes(` ${n} `)));
@@ -277,7 +283,7 @@ async function slugOf(db: SupabaseClient, businessId: string) {
 
 type ProspectRow = { id: string; business_id: string; name: string; email: string | null; domain: string | null; language: Lang; status: string; stop_token: string };
 
-async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: boolean, schedule: Schedule) {
+async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: boolean, schedule: Schedule, exactly?: number) {
   if (!officeHours()) return 0;
   const { count: today } = await db
     .from("prospect_messages")
@@ -292,7 +298,7 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: bo
   // divisée par le nombre de passages restants de sa journée (coupure de midi déduite).
   const ticksLeft = Math.max(1, Math.floor(workdayProgress(schedule).left / 10));
   const expected = remaining / ticksLeft;
-  let room = manual ? Math.min(remaining, 3) : Math.min(2, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
+  let room = exactly !== undefined ? Math.min(remaining, exactly) : manual ? Math.min(remaining, 3) : Math.min(2, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
   if (room <= 0) return 0;
 
   const { data: due } = await db
@@ -362,6 +368,94 @@ async function sendDue(db: SupabaseClient, s: Settings, box: MailBox, manual: bo
     }
   }
   return sent;
+}
+
+/** Relances pas encore parties des entreprises déjà contactées : rédigées à nouveau avec les consignes actuelles. */
+async function rewriteFollowups(db: SupabaseClient, s: Settings) {
+  const { data: pending } = await db
+    .from("prospect_messages")
+    .select("id, prospect_id, step")
+    .eq("business_id", s.business_id)
+    .eq("direction", "out")
+    .gt("step", 0)
+    .in("status", ["approved", "draft"]);
+  const byProspect = new Map<string, { id: string; step: number }[]>();
+  for (const m of pending ?? []) byProspect.set(m.prospect_id, [...(byProspect.get(m.prospect_id) ?? []), { id: m.id, step: m.step ?? 1 }]);
+  const { data: biz } = await db.from("businesses").select("websites").eq("id", s.business_id).maybeSingle();
+  const raw = ((biz?.websites as string[] | null) ?? [])[0] ?? null;
+  const ourSite = raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : null;
+  let n = 0;
+  for (const [prospectId, msgs] of byProspect) {
+    const { data: p } = await db.from("prospects").select("name, category, city, website, rating, reviews, language, site_text, status").eq("id", prospectId).single();
+    if (!p || p.status !== "contacted") continue;
+    try {
+      const draft = await draftSequence({
+        language: p.language as Lang,
+        pitch: s.pitch,
+        knowledge: s.knowledge,
+        signature: s.signature,
+        senderName: s.mail_from_name || "",
+        ourSite,
+        demoUrl: s.demo_url,
+        followups: Math.max(...msgs.map((m) => m.step)),
+        company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
+        siteText: p.site_text ?? "",
+      });
+      for (const m of msgs) {
+        const e = draft.emails[m.step];
+        if (e) await db.from("prospect_messages").update({ subject: e.subject, body: e.body }).eq("id", m.id);
+      }
+      n++;
+    } catch (e) {
+      await log(db, "commercial", s.business_id, `Relance de ${p.name} non réécrite : ${e instanceof Error ? e.message : "erreur"}`, "warn");
+    }
+  }
+  return n;
+}
+
+/**
+ * Heure exacte du prochain e-mail (affichée en compte à rebours dans le panel) : le reste du quota du jour
+ * réparti au hasard sur les minutes de travail qui restent, pause de midi exclue ; sinon le prochain matin.
+ */
+async function planNext(db: SupabaseClient, s: Settings, schedule: Schedule) {
+  const { count: today } = await db
+    .from("prospect_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("business_id", s.business_id)
+    .eq("direction", "out")
+    .eq("status", "sent")
+    .gte("sent_at", zurichMidnightIso());
+  const remaining = s.daily_limit - (today ?? 0);
+  const now = new Date();
+  const left = onDuty(schedule, now) && officeHours(now) ? workdayProgress(schedule, now).left : 0;
+  let at: Date;
+  if (remaining > 0 && left > 5) {
+    at = addWorkMinutes(schedule, now, Math.max(4, (left / remaining) * (0.5 + Math.random())));
+  } else {
+    const start = nextWorkStart(schedule, new Date(now.getTime() + Math.max(1, left + 1) * 60_000));
+    at = addWorkMinutes(schedule, start, 5 + Math.random() * 40);
+  }
+  await db.from("prospect_settings").update({ next_send_at: at.toISOString() }).eq("business_id", s.business_id);
+  return at;
+}
+
+/** L'heure est venue : un seul e-mail part, puis le suivant est programmé. */
+async function sendNext(db: SupabaseClient, s: Settings) {
+  // Réservation atomique : un seul passage envoie, même si deux appels arrivent ensemble.
+  const { data: claimed } = await db
+    .from("prospect_settings")
+    .update({ next_send_at: null })
+    .eq("business_id", s.business_id)
+    .lte("next_send_at", new Date().toISOString())
+    .select("business_id");
+  if (!claimed?.length) return { skipped: "pas encore l'heure" };
+  const { on, schedules } = await agentsOn(db, false);
+  const schedule = schedules.get("commercial") ?? DEFAULT_SCHEDULE;
+  const box = await mailBox(db, s);
+  let sent = 0;
+  if (box && on.has("commercial")) sent = await sendDue(db, s, box, false, schedule, 1);
+  const next = await planNext(db, s, schedule);
+  return { sent, next: next.toISOString() };
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +624,7 @@ async function writeSequences(db: SupabaseClient, s: Settings, deadline: number,
         signature: s.signature,
         senderName: s.mail_from_name || "",
         ourSite,
+        demoUrl: s.demo_url,
         followups: Math.min(2, s.followup_days.length),
         company: { name: p.name, category: p.category, city: p.city, rating: p.rating, reviews: p.reviews, website: p.website },
         siteText: p.site_text ?? "",
@@ -615,7 +710,11 @@ async function tick(db: SupabaseClient, s: Settings, only?: string) {
       }
     }
   }
-  if (box && on.has("commercial") && (!only || only === "send")) report.sent = await sendDue(db, s, box, manual, schedules.get("commercial") ?? DEFAULT_SCHEDULE);
+  // Envois : à l'heure exacte affichée dans le panel (action send_next) ; ici on programme seulement le prochain.
+  if (box && on.has("commercial") && only === "send") report.sent = await sendDue(db, s, box, manual, schedules.get("commercial") ?? DEFAULT_SCHEDULE);
+  if (box && (!s.next_send_at || new Date(s.next_send_at).getTime() < Date.now() - 15 * 60_000)) {
+    report.next_send = (await planNext(db, s, schedules.get("commercial") ?? DEFAULT_SCHEDULE)).toISOString();
+  }
 
   if (on.has("chercheur") && (!only || only === "discover")) {
     const key = s.places_key_ref ? await readToken(db, s.places_key_ref) : null;
@@ -800,6 +899,31 @@ Deno.serve(async (req) => {
         message_id: messageId || null,
       });
       return json({ ok: true });
+    }
+
+    if (action === "send_next") {
+      const { data: due } = await db.from("prospect_settings").select("*").eq("enabled", true).lte("next_send_at", new Date().toISOString());
+      const results: Record<string, unknown> = {};
+      for (const s of (due ?? []) as Settings[]) results[s.business_id] = await sendNext(db, s);
+      return json({ ok: true, results });
+    }
+
+    if (action === "rewrite_pending") {
+      // Nouvelles consignes d'écriture : la réserve pas encore envoyée est réécrite, et les relances
+      // en attente des entreprises déjà contactées sont rédigées à nouveau (même date d'envoi).
+      const results: Record<string, unknown> = {};
+      const { data: all } = await db.from("prospect_settings").select("*").eq("enabled", true);
+      for (const s of (all ?? []) as Settings[]) {
+        const { data: reserve } = await db.from("prospects").select("id").eq("business_id", s.business_id).in("status", ["to_review", "approved"]);
+        const ids = (reserve ?? []).map((r) => r.id);
+        if (ids.length) {
+          await db.from("prospect_messages").delete().in("prospect_id", ids).eq("direction", "out").in("status", ["approved", "draft"]);
+          await db.from("prospects").update({ status: "qualified", updated_at: new Date().toISOString() }).in("id", ids);
+        }
+        const rewritten = await rewriteFollowups(db, s);
+        results[s.business_id] = { reserve: ids.length, followups: rewritten };
+      }
+      return json({ ok: true, results });
     }
 
     // Passage des agents : tous les business actifs (cron), ou un seul avec une étape précise (panel).

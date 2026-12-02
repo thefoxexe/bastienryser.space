@@ -7,6 +7,8 @@ import { getBusiness } from "@/lib/data";
 import { formatDateTime } from "@/lib/format";
 import { listProspects, pipelineStats, prospectSettings, reviewQueue, STATUS_LABEL, type ProspectStatus } from "@/lib/prospects";
 import { ReviewCard, RunButton } from "./client";
+import { NextSendTimer } from "./timer";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Prospection" };
 
@@ -42,6 +44,7 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
     listProspects(business.id, filter.statuses ?? ["new", "approved", "contacted", "replied", "interested", "not_interested", "unsubscribed", "bounced", "skipped", "not_relevant", "customer", "error"], 150),
   ]);
 
+  const salma = ((await (await createClient()).from("agents").select("name").eq("id", "commercial").maybeSingle()).data?.name as string | undefined) ?? "Salma";
   const missing = [
     !settings.places_connected ? "la clé Google Maps" : null,
     settings.mail_status !== "connected" ? "la boîte mail d'envoi" : null,
@@ -64,6 +67,10 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
           </ButtonLink>
         </Card>
       ) : null}
+
+      <Card>
+        <NextSendTimer at={settings.enabled ? settings.next_send_at : null} sentToday={stats.sentToday} limit={settings.daily_limit} ready={stats.ready} name={salma} />
+      </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Card className="p-4 sm:p-5">

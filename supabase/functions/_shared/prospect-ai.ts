@@ -68,6 +68,8 @@ export async function draftSequence(input: {
   senderName: string;
   /** Site de l'entreprise qui écrit (ex. https://cantia.ch) : un lien dans chaque e-mail pour rendre curieux. */
   ourSite?: string | null;
+  /** Démo en ligne (ex. https://demo.cantia.ch) : là où le prospect voit tout et s'inscrit seul. */
+  demoUrl?: string | null;
   company: { name: string; category: string | null; city: string | null; rating: number | null; reviews: number | null; website: string | null };
   siteText: string;
   followups: number;
@@ -85,11 +87,14 @@ export async function draftSequence(input: {
     "- Personnel et précis : une phrase qui montre que tu connais leur entreprise (métier, ville, un détail réel tiré de leur site). Jamais de flatterie creuse.",
     "- N'invente rien : aucun fait, chiffre, client ou résultat qui n'est ni dans leur site ni dans la proposition. Pas de faux prénom de destinataire.",
     "- Très court et simple : 40 à 70 mots pour le premier e-mail, 25 à 45 pour une relance. 3 ou 4 phrases, pas plus. Texte brut, pas de liste à puces, pas de gras, pas d'emoji.",
-    "- Structure du premier e-mail : une phrase personnelle sur leur entreprise, une phrase sur ce que le logiciel leur éviterait concrètement, puis une invitation à aller voir le site par curiosité.",
-    input.ourSite
-      ? `- Mets le lien ${input.ourSite} en clair dans chaque message (premier e-mail et relances), écrit tel quel sur sa propre ligne ou dans la phrase, pour qu'ils aillent jeter un œil. Aucun autre lien.`
-      : "- Aucun lien.",
-    "- Pas de pression : l'appel à l'action est léger (aller voir le site, ou répondre à l'e-mail s'ils ont une question), sous forme de question courte.",
+    "- Structure du premier e-mail : une phrase personnelle sur leur entreprise, une phrase sur ce que le logiciel leur éviterait concrètement, puis une invitation à essayer par eux-mêmes.",
+    input.demoUrl
+      ? `- Le lien à mettre, en clair, dans chaque message (premier e-mail et relances) : ${input.demoUrl} (la démo en ligne, où l'on voit tout le logiciel). Le but : qu'ils cliquent, regardent et s'inscrivent seuls. Aucun autre lien${input.ourSite ? `, sauf ${input.ourSite} si c'est vraiment utile` : ""}.`
+      : input.ourSite
+        ? `- Mets le lien ${input.ourSite} en clair dans chaque message, pour qu'ils aillent voir et s'inscrivent seuls. Aucun autre lien.`
+        : "- Aucun lien.",
+    "- Interdit : proposer de montrer, de faire une démonstration, un appel, une visio, un rendez-vous ou « 10 minutes ». Personne ne leur présente le logiciel : ils l'essaient eux-mêmes en ligne.",
+    "- Appel à l'action léger, sous forme de question courte : aller voir la démo, puis s'inscrire (avec l'offre de la fiche produit s'il y en a une). Ils peuvent aussi simplement répondre à l'e-mail s'ils ont une question.",
     "- Objet court (3 à 7 mots), naturel, sans majuscules partout ni point d'exclamation, pas trompeur (pas de « Re: »).",
     "- Relance : se rattache au premier message sans le répéter, apporte un angle ou un bénéfice différent ; la dernière est polie et donne une porte de sortie.",
     "- Ne signe pas : aucun nom, aucun prénom, aucun nom d'entreprise ni adresse de site en bas. La signature de l'équipe et le lien de désinscription sont ajoutés automatiquement.",

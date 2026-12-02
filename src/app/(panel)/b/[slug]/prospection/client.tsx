@@ -376,11 +376,18 @@ export function SettingsForm({ settings, slug }: { settings: ProspectSettings; s
           defaultValue={settings.pitch}
           maxLength={4000}
           className="min-h-32"
-          placeholder="Proposer une démo de 10 minutes ou l'essai gratuit de 14 jours ; mettre en avant les devis dictés sur le chantier et la facture QR."
+          placeholder="Donner envie d'aller voir la démo en ligne et de s'inscrire à l'essai gratuit ; mettre en avant les devis dictés sur le chantier et la facture QR."
         />
         <p className="text-[12px] text-muted">
-          Le message que tu veux faire passer et ce que tu demandes au prospect (démo, essai, appel). Les faits sur le produit (fonctionnalités, prix, offres) sont dans la fiche produit : la commerciale combine les deux pour chaque entreprise.
+          Le message que tu veux faire passer et ce que tu demandes au prospect (voir la démo, s&apos;inscrire à l&apos;essai). Les faits sur le produit (fonctionnalités, prix, offres) sont dans la fiche produit : la commerciale combine les deux pour chaque entreprise.
         </p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="p-demo" className="text-[13px] font-medium">
+          Lien de la démo
+        </label>
+        <Input id="p-demo" name="demoUrl" type="url" defaultValue={settings.demo_url ?? ""} placeholder="https://demo.cantia.ch" />
+        <p className="text-[12px] text-muted">Mis dans chaque e-mail : le prospect regarde la démo et s&apos;inscrit seul, sans appel ni rendez-vous.</p>
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="p-sig" className="text-[13px] font-medium">
