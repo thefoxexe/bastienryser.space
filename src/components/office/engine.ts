@@ -38,6 +38,15 @@ const DESKS: Record<string, { x: number; z: number }> = {
   conseil_business: { x: -5.7, z: 2.4 },
 };
 const COFFEE = { x: 8.6, z: -5.2 };
+// Dehors : parking devant le bureau (voitures nez vers le bâtiment), route derrière, entrée à l'avant droite.
+const ENTRANCE = { x: 6.3, z: 4.3 };
+const WALK_Z = 5.0;
+const PARK_Z = 7.0;
+const SPOTS = [-9.6, -7.3, -5.0, -2.7, -0.4, 1.9, 4.2];
+const CEO_SPOT = 8.4;
+const LANE_IN = 9.8;
+const LANE_OUT = 11.0;
+const ROAD_END = 34;
 const TABLE = { x: -1.7, z: 1.3 };
 // Grande table : 8 places pour le repas de midi (position assise, regard vers le centre).
 const TABLE_RADIUS = 1.05;
@@ -80,8 +89,8 @@ function route(from: V2, to: V2): V2[] {
 
 function palette(dark: boolean) {
   return dark
-    ? { bg: 0x0b0c0e, floor: 0x4a3f34, floor2: 0x1d1b19, wall: 0x2c2f34, desk: 0x8a6a4c, deskTop: 0x4a4540, chair: 0x2b2d31, glass: 0x9fc6ff, rug: 0x3a3530, hemi: 0.8, sun: 1.1, lamp: 2.4 }
-    : { bg: 0xf3f1ee, floor: 0xd9c3a3, floor2: 0xe8e2d8, wall: 0xf7f6f3, desk: 0xc9a27a, deskTop: 0xf2ede6, chair: 0x3a3d42, glass: 0xbfd8ff, rug: 0xd8d2c8, hemi: 1.0, sun: 1.6, lamp: 0.7 };
+    ? { bg: 0x0b0c0e, floor: 0x4a3f34, floor2: 0x1d1b19, wall: 0x2c2f34, desk: 0x8a6a4c, deskTop: 0x4a4540, chair: 0x2b2d31, glass: 0x9fc6ff, rug: 0x3a3530, ground: 0x1a1c1e, asphalt: 0x26282b, road: 0x1f2124, hemi: 0.8, sun: 1.1, lamp: 2.4 }
+    : { bg: 0xf3f1ee, floor: 0xd9c3a3, floor2: 0xe8e2d8, wall: 0xf7f6f3, desk: 0xc9a27a, deskTop: 0xf2ede6, chair: 0x3a3d42, glass: 0xbfd8ff, rug: 0xd8d2c8, ground: 0xe3ddd2, asphalt: 0x8f9296, road: 0x6f7276, hemi: 1.0, sun: 1.6, lamp: 0.7 };
 }
 
 const SKINS = [0xf2d2b6, 0xd9a77c, 0x8d5a3b, 0xf0c9a5, 0xb57a52, 0x6e4630];
@@ -103,7 +112,11 @@ class Person {
   yaw = 0;
   path: V2[] = [];
   mode: Mode = "sit";
-  after: "sit" | "linger" | "eat" = "sit";
+  after: "sit" | "linger" | "eat" | "leave" = "sit";
+  /** Arrivé au bout d'un trajet « leave » (il monte dans sa voiture). */
+  onLeave: (() => void) | null = null;
+  /** Incrémenté à chaque changement de présence : annule une arrivée ou un départ en cours. */
+  token = 0;
   presence: "present" | "lunch" | "away" = "present";
   lunchSeat = 0;
   lingerUntil = 0;
@@ -312,6 +325,85 @@ class Person {
     this.torso.rotation.x = lean;
     const breathe = 1 + Math.sin(t * 2.2 + this.pos.x) * 0.012;
     this.torso.scale.set(1, breathe, 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Voitures : arrivée le matin, départ le soir
+// ---------------------------------------------------------------------------
+
+type CarStop = V2 & { slow?: boolean; reverse?: boolean };
+
+class Car {
+  group = new THREE.Group();
+  wheels: THREE.Mesh[] = [];
+  pos: V2;
+  yaw: number;
+  path: CarStop[] = [];
+  onDone: (() => void) | null = null;
+
+  constructor(color: number, pos: V2, yaw: number) {
+    this.pos = { ...pos };
+    this.yaw = yaw;
+    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35 });
+    const body = new THREE.Mesh(new RoundedBoxGeometry(1.6, 0.5, 3.4, 3, 0.18), paint);
+    body.position.y = 0.48;
+    body.castShadow = true;
+    const cabin = new THREE.Mesh(new RoundedBoxGeometry(1.4, 0.46, 1.8, 3, 0.16), new THREE.MeshStandardMaterial({ color: 0x1c2733, roughness: 0.15, metalness: 0.5 }));
+    cabin.position.set(0, 0.92, -0.15);
+    cabin.castShadow = true;
+    const roof = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.08, 1.5, 2, 0.04), paint);
+    roof.position.set(0, 1.16, -0.2);
+    this.group.add(body, cabin, roof);
+    for (const sx of [-1, 1]) {
+      const head = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.1, 0.04, 2, 0.02), new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
+      head.position.set(sx * 0.52, 0.56, 1.7);
+      const tail = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.08, 0.04, 2, 0.02), new THREE.MeshBasicMaterial({ color: 0xd8342c }));
+      tail.position.set(sx * 0.55, 0.56, -1.7);
+      this.group.add(head, tail);
+      for (const sz of [-1, 1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.22, 18), new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.8 }));
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx * 0.78, 0.3, sz * 1.1);
+        wheel.castShadow = true;
+        this.group.add(wheel);
+        this.wheels.push(wheel);
+      }
+    }
+    this.place();
+  }
+
+  place() {
+    this.group.position.set(this.pos.x, 0, this.pos.z);
+    this.group.rotation.y = this.yaw;
+  }
+
+  /** Avance le long du trajet (vitesse de route, puis au pas pour se garer). */
+  step(dt: number) {
+    const target = this.path[0];
+    if (!target) return;
+    const dx = target.x - this.pos.x;
+    const dz = target.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const step = (target.slow ? 2.4 : 8) * dt;
+    if (dist <= step) {
+      this.pos = { x: target.x, z: target.z };
+      this.path.shift();
+      if (!this.path.length && this.onDone) {
+        const cb = this.onDone;
+        this.onDone = null;
+        cb();
+      }
+    } else {
+      this.pos = { x: this.pos.x + (dx / dist) * step, z: this.pos.z + (dz / dist) * step };
+      const want = Math.atan2(dx, dz) + (target.reverse ? Math.PI : 0);
+      let diff = want - this.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.yaw += diff * Math.min(1, dt * 4);
+      for (const w of this.wheels) w.rotation.x += (step / 0.3) * (target.reverse ? -1 : 1);
+    }
+    this.place();
   }
 }
 
@@ -628,14 +720,15 @@ export function createOffice(
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
-  camera.position.set(6.2, 9.4, 12.4);
+  // Un peu de recul : on voit le bureau, le parking et la route où arrivent les voitures.
+  camera.position.set(7.4, 15.2, 23.4);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(-0.8, 0.9, -2.4);
+  controls.target.set(-0.6, 0.2, 1.6);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
   controls.minDistance = 10;
-  controls.maxDistance = 24;
+  controls.maxDistance = 32;
   controls.minPolarAngle = 0.45;
   controls.maxPolarAngle = 1.12;
   controls.minAzimuthAngle = -0.9;
@@ -662,8 +755,8 @@ export function createOffice(
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = -14;
   sun.shadow.camera.right = 14;
-  sun.shadow.camera.top = 12;
-  sun.shadow.camera.bottom = -12;
+  sun.shadow.camera.top = 16;
+  sun.shadow.camera.bottom = -14;
   sun.shadow.bias = -0.0004;
   sun.shadow.radius = 4;
   scene.add(sun);
@@ -694,6 +787,41 @@ export function createOffice(
   floor.position.set(0, -0.15, -1.25);
   floor.receiveShadow = true;
   world.add(floor);
+
+  // Dehors : sol, parking avec ses places, route à deux voies, entrée.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(90, 60), themed("ground", 0.95));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.012, 4);
+  ground.receiveShadow = true;
+  world.add(ground);
+  const lot = new THREE.Mesh(new THREE.PlaneGeometry(21, 4.4), themed("asphalt", 0.9));
+  lot.rotation.x = -Math.PI / 2;
+  lot.position.set(-0.6, -0.008, PARK_Z + 0.2);
+  lot.receiveShadow = true;
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 3.4), themed("road", 0.9));
+  road.rotation.x = -Math.PI / 2;
+  road.position.set(0, -0.006, (LANE_IN + LANE_OUT) / 2);
+  road.receiveShadow = true;
+  world.add(lot, road);
+  const paint = new THREE.MeshBasicMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.8 });
+  for (const x of [...SPOTS, CEO_SPOT]) {
+    for (const sx of [-1, 1]) {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 3.6), paint);
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(x + sx * 1.15, -0.004, PARK_Z);
+      world.add(line);
+    }
+  }
+  for (let x = -44; x < 44; x += 3) {
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.08), paint);
+    dash.rotation.x = -Math.PI / 2;
+    dash.position.set(x, -0.003, (LANE_IN + LANE_OUT) / 2);
+    world.add(dash);
+  }
+  // Entrée : paillasson et deux bacs de plantes de part et d'autre
+  const mat = new THREE.Mesh(new RoundedBoxGeometry(1.3, 0.02, 0.8, 2, 0.01), new THREE.MeshStandardMaterial({ color: 0x2c2a28, roughness: 1 }));
+  mat.position.set(ENTRANCE.x, 0.012, ENTRANCE.z);
+  world.add(mat);
   // Lames de parquet
   for (let i = -10; i <= 10; i += 0.8) {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 11.7), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.06 }));
@@ -962,6 +1090,50 @@ export function createOffice(
   ceo.root.rotation.y = 0;
   scene.add(ceo.root);
   people.set("ceo", ceo);
+  // Voitures : celle du CEO est toujours garée devant l'entrée ; celles des agents arrivent et repartent.
+  const cars = new Map<string, Car>();
+  const ceoCar = new Car(0x202326, { x: CEO_SPOT, z: PARK_Z }, Math.PI);
+  scene.add(ceoCar.group);
+  const carColor = new Map<string, number>();
+  const spotOf = (person: Person) => ({ x: SPOTS[person.lunchSeat % SPOTS.length], z: PARK_Z });
+  const parkedCar = (person: Person) => {
+    let car = cars.get(person.id);
+    if (!car) {
+      car = new Car(carColor.get(person.id) ?? 0x888888, spotOf(person), Math.PI);
+      scene.add(car.group);
+      cars.set(person.id, car);
+    }
+    car.path = [];
+    car.onDone = null;
+    car.pos = spotOf(person);
+    car.yaw = Math.PI;
+    car.place();
+    return car;
+  };
+  // Une seule voiture à la fois sur la route : la suivante part quand la précédente est garée (ou partie).
+  let roadQueue: Promise<void> = Promise.resolve();
+  const onRoad = (fn: (release: () => void) => void) => {
+    roadQueue = roadQueue.then(
+      () =>
+        new Promise<void>((done) => {
+          let freed = false;
+          const release = () => {
+            if (freed) return;
+            freed = true;
+            window.setTimeout(done, 800 + Math.random() * 2200);
+          };
+          // Filet de sécurité : la file ne reste jamais bloquée (onglet en arrière-plan, présence changée…).
+          window.setTimeout(release, 20000);
+          fn(release);
+        }),
+    );
+  };
+  const removeCar = (id: string) => {
+    const car = cars.get(id);
+    if (!car) return;
+    scene.remove(car.group);
+    cars.delete(id);
+  };
 
   function syncAgents(list: EngineAgent[]) {
     list.forEach((a, i) => {
@@ -973,6 +1145,7 @@ export function createOffice(
         person = new Person(a.id, new THREE.Color(a.color).getHex(), SKINS[(i + 1) % SKINS.length], HAIRS[(i + 2) % HAIRS.length], seatOf(a.id));
         person.nextIdleAt = performance.now() / 1000 + 5 + Math.random() * 15;
         person.lunchSeat = i % LUNCH_SEATS.length;
+        carColor.set(a.id, new THREE.Color(a.color).getHex());
         scene.add(person.root);
         people.set(a.id, person);
         fresh = true;
@@ -991,39 +1164,112 @@ export function createOffice(
 
   const lunchSpot = (person: Person) => LUNCH_SEATS[person.lunchSeat];
 
-  /** Arrivée, départ et repas : le personnage se déplace (ou apparaît / disparaît) selon son emploi du temps. */
+  /** Arrivée en voiture, départ, repas : le personnage suit son emploi du temps. */
   function setPresence(person: Person, presence: Person["presence"], instant: boolean) {
     const before = person.presence;
     person.presence = presence;
+    const token = ++person.token;
     plates[person.lunchSeat].visible = false;
     person.onArrive = null;
-    if (presence === "away") {
-      // Pas au bureau : il n'est simplement pas là.
-      person.root.visible = false;
-      person.path = [];
-      person.mode = "sit";
-      person.pos = seatOf(person.id);
-      person.yaw = 0;
-      return;
-    }
-    person.root.visible = true;
-    if (before === "away" || instant || reduced) {
-      // Il arrive directement à sa place (poste ou table).
-      const spot = presence === "lunch" ? lunchSpot(person) : null;
+    person.onLeave = null;
+    const dest = () => (person.presence === "lunch" ? lunchSpot(person) : null);
+    const placeAt = () => {
+      const spot = dest();
+      person.root.visible = true;
       person.path = [];
       person.pos = spot ? { ...spot.seat } : seatOf(person.id);
       person.yaw = spot ? spot.yaw : 0;
       person.mode = spot ? "eat" : "sit";
       if (spot) plates[person.lunchSeat].visible = true;
+    };
+
+    if (presence === "away") {
+      if (instant || reduced || before === "away" || !person.root.visible) {
+        person.root.visible = false;
+        person.path = [];
+        person.mode = "sit";
+        person.pos = seatOf(person.id);
+        removeCar(person.id);
+        return;
+      }
+      // Fin de journée : il rejoint l'entrée, marche jusqu'à sa voiture, monte et s'en va.
+      window.setTimeout(() => {
+        if (person.token !== token) return;
+        const spot = spotOf(person);
+        const door = { x: spot.x + 1.15, z: PARK_Z + 0.4 };
+        person.path = [...route(person.pos, ENTRANCE), { x: ENTRANCE.x, z: WALK_Z }, { x: door.x, z: WALK_Z }, door];
+        person.after = "leave";
+        person.mode = "walk";
+        person.onLeave = () => {
+          if (person.token !== token) return;
+          person.root.visible = false;
+          person.mode = "sit";
+          person.pos = seatOf(person.id);
+          const car = cars.get(person.id) ?? parkedCar(person);
+          onRoad((release) => {
+            if (person.token !== token) return release();
+            car.path = [
+              { x: spot.x, z: PARK_Z + 2.0, slow: true, reverse: true },
+              { x: spot.x + 1.8, z: LANE_OUT, slow: true },
+              { x: ROAD_END, z: LANE_OUT },
+            ];
+            car.onDone = () => {
+              removeCar(person.id);
+              release();
+            };
+          });
+        };
+      }, Math.random() * 20000);
       return;
     }
-    // Il se lève et va à table (ou revient de table), pas tous à la même seconde.
-    window.setTimeout(() => {
-      if (person.presence !== presence) return;
-      if (presence === "lunch") send(person, lunchSpot(person).seat, "eat");
-      else send(person, seatOf(person.id), "sit");
-    }, Math.random() * 6000);
+
+    if (before !== "away" && !instant && !reduced && person.root.visible) {
+      // Déjà au bureau : il se lève et va à table, ou revient de table, pas tous à la même seconde.
+      window.setTimeout(() => {
+        if (person.token !== token) return;
+        if (presence === "lunch") send(person, lunchSpot(person).seat, "eat");
+        else send(person, seatOf(person.id), "sit");
+      }, Math.random() * 6000);
+      return;
+    }
+
+    if (instant || reduced) {
+      parkedCar(person);
+      placeAt();
+      return;
+    }
+
+    // Le matin : sa voiture arrive par la route, se gare, il descend et entre dans le bureau.
+    person.root.visible = false;
+    window.setTimeout(() => onRoad((release) => {
+      if (person.token !== token) return release();
+      const spot = spotOf(person);
+      removeCar(person.id);
+      const car = new Car(carColor.get(person.id) ?? 0x888888, { x: ROAD_END, z: LANE_IN }, -Math.PI / 2);
+      scene.add(car.group);
+      cars.set(person.id, car);
+      car.path = [
+        { x: spot.x + 2.8, z: LANE_IN },
+        { x: spot.x + 0.9, z: PARK_Z + 2.1, slow: true },
+        { x: spot.x, z: PARK_Z + 1.0, slow: true },
+        { x: spot.x, z: PARK_Z, slow: true },
+      ];
+      car.onDone = () => {
+        release();
+        window.setTimeout(() => {
+          if (person.token !== token) return;
+          const door = { x: spot.x + 1.15, z: PARK_Z + 0.4 };
+          const target = dest();
+          person.root.visible = true;
+          person.pos = { ...door };
+          person.path = [{ x: door.x, z: WALK_Z }, { x: ENTRANCE.x, z: WALK_Z }, ENTRANCE, ...route(ENTRANCE, target ? target.seat : seatOf(person.id))];
+          person.after = target ? "eat" : "sit";
+          person.mode = "walk";
+        }, 700);
+      };
+    }), Math.random() * 8000);
   }
+
   syncAgents(init.agents);
 
   function send(person: Person, to: V2, after: Person["after"], linger = 0, faceYaw: number | null = null) {
@@ -1164,6 +1410,7 @@ export function createOffice(
     const t = nowMs / 1000;
     life(t);
 
+    for (const car of [...cars.values()]) if (car.path.length) car.step(dt);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {
         const target = person.path[0];
@@ -1183,7 +1430,13 @@ export function createOffice(
           person.yaw += diff * Math.min(1, dt * 10);
         }
         if (!person.path.length) {
-          if (person.after === "sit") {
+          if (person.after === "leave") {
+            person.mode = "stand";
+            person.lingerUntil = Number.POSITIVE_INFINITY;
+            const cb = person.onLeave;
+            person.onLeave = null;
+            cb?.();
+          } else if (person.after === "sit") {
             person.mode = "sit";
             person.yaw = 0;
           } else if (person.after === "eat") {
