@@ -18,7 +18,7 @@ export type BoardData = { id: string; title: string; kpis: { label: string; valu
 export type Brand = { name: string; color: string; logoUrl: string | null; /** Logo complet (icône + nom), version claire, servi par le panel. */ wordmarkUrl?: string | null };
 export type Pick = { kind: "agent" | "board" | "desk"; id: string; /** Personnage assis à son poste (son ordinateur peut s'ouvrir). */ atDesk?: boolean } | null;
 
-type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax";
+type Mode = "sit" | "walk" | "stand" | "talk" | "eat" | "whip" | "relax" | "kiss";
 type V2 = { x: number; z: number };
 
 // ---------------------------------------------------------------------------
@@ -562,6 +562,13 @@ class Person {
       al.shoulder.rotation.z = -0.25;
       this.head.rotation.x = 0.3 + Math.sin(t * 0.4) * 0.05;
       lean = -0.28;
+    } else if (this.mode === "kiss") {
+      // Penchée vers lui, la tête inclinée, une main posée sur son épaule.
+      lean = 0.42;
+      this.head.rotation.set(0.15, 0, 0.28);
+      ar.shoulder.rotation.set(-1.0, 0, 0.35);
+      ar.elbow.rotation.set(-0.6, 0, 0);
+      al.shoulder.rotation.z = -0.08;
     } else if (this.mode === "whip") {
       // Lève le bras, puis claque le fouet vers l'avant.
       const k = this.whipK;
@@ -2073,9 +2080,84 @@ export function createOffice(
       if (at < 0) return;
       ceoLine.splice(at, 1);
       p.queued = false;
-      p.lingerUntil = 0;
       ceoLine.forEach((_, i) => moveInLine(i));
+      if (p.id === "commercial") kiss(p);
+      else p.lingerUntil = 0;
     }, 7600);
+  }
+
+  // Salma, et elle seule : elle fait le tour du bureau pour lui faire un bisou, puis retourne à son poste.
+  const BESIDE_CEO = { x: CEO.seat.x + 0.62, z: CEO.seat.z + 0.05 };
+  const AROUND = [
+    { x: -5.6, z: -3.75 },
+    { x: -5.6, z: -5.7 },
+  ];
+  function kiss(p: Person) {
+    const token = p.token;
+    p.path = [...AROUND, BESIDE_CEO];
+    p.after = "linger";
+    p.lingerUntil = Number.POSITIVE_INFINITY;
+    p.faceYaw = Math.atan2(CEO.seat.x - BESIDE_CEO.x, CEO.seat.z - BESIDE_CEO.z);
+    p.mode = "walk";
+    p.onArrive = () => {
+      if (p.token !== token) return;
+      p.mode = "kiss";
+      ceo.attention = { x: p.pos.x, z: p.pos.z, until: performance.now() / 1000 + 4 };
+      spawnHeart(new THREE.Vector3((p.pos.x + CEO.seat.x) / 2, 1.55, (p.pos.z + CEO.seat.z) / 2));
+      window.setTimeout(() => {
+        if (p.token !== token) return;
+        p.mode = "walk";
+        p.after = "sit";
+        p.path = [...[...AROUND].reverse(), ...route(AROUND[0], seatOf(p.id))];
+      }, 2600);
+    };
+  }
+
+  // Petits cœurs qui montent et s'effacent.
+  const heartTex = (() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d")!;
+    x.fillStyle = "#e8455a";
+    x.beginPath();
+    x.moveTo(64, 112);
+    x.bezierCurveTo(8, 72, 12, 18, 64, 40);
+    x.bezierCurveTo(116, 18, 120, 72, 64, 112);
+    x.fill();
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const hearts: { sprite: THREE.Sprite; t0: number; from: THREE.Vector3 }[] = [];
+  function spawnHeart(at: THREE.Vector3) {
+    for (let i = 0; i < 3; i++) {
+      // Toujours visibles, même derrière la vitre du bureau.
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, transparent: true, depthWrite: false, depthTest: false }));
+      sprite.renderOrder = 999;
+      sprite.scale.setScalar(0.34 - i * 0.07);
+      const from = at.clone().add(new THREE.Vector3((i - 1) * 0.12, i * 0.08, 0));
+      sprite.position.copy(from);
+      scene.add(sprite);
+      hearts.push({ sprite, t0: performance.now() / 1000 + i * 0.35, from });
+    }
+  }
+  function animateHearts(now: number) {
+    for (let i = hearts.length - 1; i >= 0; i--) {
+      const h = hearts[i];
+      const k = (now - h.t0) / 2.2;
+      if (k < 0) {
+        h.sprite.visible = false;
+        continue;
+      }
+      h.sprite.visible = true;
+      h.sprite.position.set(h.from.x + Math.sin(k * 6) * 0.05, h.from.y + k * 0.7, h.from.z);
+      (h.sprite.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - k);
+      if (k >= 1) {
+        scene.remove(h.sprite);
+        (h.sprite.material as THREE.SpriteMaterial).dispose();
+        hearts.splice(i, 1);
+      }
+    }
   }
   function joinCeoLine(person: Person, text?: string) {
     if (person.queued) return;
@@ -2214,6 +2296,7 @@ export function createOffice(
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
     deliver(t);
+    animateHearts(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {
         const target = person.path[0];
