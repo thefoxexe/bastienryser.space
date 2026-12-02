@@ -481,6 +481,49 @@ function plant(x: number, z: number, scale = 1) {
   return g;
 }
 
+/** Console de salon blanche et noire posée debout sur le bureau d'Enzo, avec sa manette. */
+function console5(x: number, z: number) {
+  const g = new THREE.Group();
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.35 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.45 });
+  const top = 0.78;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.015, 20), black);
+  base.position.y = top + 0.008;
+  const core = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.36, 0.23, 2, 0.02), black);
+  core.position.y = top + 0.2;
+  core.castShadow = true;
+  g.add(base, core);
+  for (const sx of [-1, 1]) {
+    // Coques blanches, un peu plus hautes et évasées vers le haut.
+    const shell = new THREE.Mesh(new RoundedBoxGeometry(0.022, 0.4, 0.26, 2, 0.01), white);
+    shell.position.set(sx * 0.05, top + 0.215, 0);
+    shell.rotation.z = sx * 0.06;
+    shell.castShadow = true;
+    const light = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.3, 0.004), new THREE.MeshBasicMaterial({ color: 0x3d7bff }));
+    light.position.set(sx * 0.038, top + 0.2, 0.116);
+    g.add(shell, light);
+  }
+  // Manette posée à plat devant.
+  const pad = new THREE.Group();
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.035, 0.08, 2, 0.015), white);
+  const touch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.004, 0.035), black);
+  touch.position.set(0, 0.019, -0.008);
+  pad.add(body, touch);
+  for (const sx of [-1, 1]) {
+    const grip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), white);
+    grip.scale.set(1, 0.7, 1.3);
+    grip.position.set(sx * 0.07, -0.004, 0.035);
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10), black);
+    stick.position.set(sx * 0.03, 0.022, 0.018);
+    pad.add(grip, stick);
+  }
+  pad.position.set(-0.3, top + 0.02, 0.2);
+  pad.rotation.y = 0.35;
+  g.add(pad);
+  g.position.set(x, 0, z);
+  return g;
+}
+
 function chair(color: number) {
   const g = new THREE.Group();
   const seat = box(0.5, 0.08, 0.48, color, 0.03);
@@ -1062,6 +1105,7 @@ export function createOffice(
     const ch = chair(p.chair);
     ch.position.set(d.x, 0, d.z - 0.92);
     world.add(ch);
+    if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
   // Table de réunion, café, coin détente, tableau blanc
   const table = new THREE.Mesh(new THREE.CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS, 0.06, 48), new THREE.MeshStandardMaterial({ color: p.deskTop, roughness: 0.4 }));
