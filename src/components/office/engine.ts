@@ -28,14 +28,17 @@ type V2 = { x: number; z: number };
 
 const AISLE_Z = -2.35;
 const CEO = { desk: { x: -7.2, z: -4.9 }, seat: { x: -7.2, z: -5.75 }, visit: { x: -7.2, z: -3.55 }, door: { x: -5.3, z: -2.1 } };
-const DESKS: Record<string, { x: number; z: number }> = {
-  chercheur: { x: -1.6, z: -4.4 },
-  analyste: { x: 1.5, z: -4.4 },
-  commercial: { x: 4.6, z: -4.4 },
-  courrier: { x: 1.5, z: 0.9 },
-  community: { x: 4.6, z: 0.9 },
-  // Chloé (fiduciaires, mi-temps) : à l'avant de l'open space, derrière Noah.
-  fiduciaire: { x: 1.5, z: 3.6 },
+// ry : orientation du bureau (0 = la personne regarde la caméra). Dans l'open space, trois îlots centraux
+// de deux bureaux collés face à face, en long : on voit chacun de profil, jamais son écran.
+const ISLAND_Z = -4.3;
+const ISLANDS_X = [-0.6, 3.0, 6.6];
+const DESKS: Record<string, { x: number; z: number; ry?: number }> = {
+  chercheur: { x: ISLANDS_X[0] - 0.4, z: ISLAND_Z, ry: Math.PI / 2 },
+  analyste: { x: ISLANDS_X[0] + 0.4, z: ISLAND_Z, ry: -Math.PI / 2 },
+  commercial: { x: ISLANDS_X[1] - 0.4, z: ISLAND_Z, ry: Math.PI / 2 },
+  courrier: { x: ISLANDS_X[1] + 0.4, z: ISLAND_Z, ry: -Math.PI / 2 },
+  community: { x: ISLANDS_X[2] - 0.4, z: ISLAND_Z, ry: Math.PI / 2 },
+  fiduciaire: { x: ISLANDS_X[2] + 0.4, z: ISLAND_Z, ry: -Math.PI / 2 },
   // Les deux conseillers, dans leur bureau vitré à l'avant gauche.
   conseil_web: { x: -8.3, z: 2.4 },
   conseil_business: { x: -5.7, z: 2.4 },
@@ -100,14 +103,22 @@ const LUNCH_SEATS = Array.from({ length: 8 }, (_, i) => {
 const ADVISORS_ROOM = { door: { x: -4, z: 0.3 } };
 const LOUNGE = { x: 8.2, z: 1.2 };
 
-const seatOf = (id: string): V2 => {
+/** Point d'un bureau, donné dans son repère (x : à droite de la personne assise, z : vers son écran), en coordonnées du bureau. */
+const deskPoint = (id: string, lx: number, lz: number): V2 => {
   const d = DESKS[id];
-  return d ? { x: d.x, z: d.z - 0.82 } : CEO.seat;
+  const r = d.ry ?? 0;
+  return { x: d.x + lx * Math.cos(r) + lz * Math.sin(r), z: d.z - lx * Math.sin(r) + lz * Math.cos(r) };
 };
+/** Orientation de la personne assise à ce bureau. */
+const deskYaw = (id: string) => DESKS[id]?.ry ?? 0;
+const seatOf = (id: string): V2 => (DESKS[id] ? deskPoint(id, 0, -0.82) : CEO.seat);
 const visitOf = (id: string): V2 => {
   if (id === "ceo") return CEO.visit;
   const d = DESKS[id];
-  return { x: d.x + 1.05, z: d.z + 0.95 };
+  if (!d.ry) return { x: d.x + 1.05, z: d.z + 0.95 };
+  // Îlot : on vient se poster à côté de lui, côté allée.
+  const seat = seatOf(id);
+  return { x: seat.x, z: seat.z + 1.0 };
 };
 
 // Obstacles à contourner (bureaux de l'open space, grande table et ses chaises, table basse du salon).
@@ -115,7 +126,11 @@ type Box = { x0: number; x1: number; z0: number; z1: number };
 const OBSTACLES: Box[] = [
   ...Object.entries(DESKS)
     .filter(([id]) => !id.startsWith("conseil"))
-    .map(([, d]) => ({ x0: d.x - 0.85, x1: d.x + 0.85, z0: d.z - 0.45, z1: d.z + 0.45 })),
+    .map(([, d]) => {
+      // Bureau tourné d'un quart de tour (îlot) : largeur et profondeur échangées.
+      const side = d.ry ? [0.45, 0.85] : [0.85, 0.45];
+      return { x0: d.x - side[0], x1: d.x + side[0], z0: d.z - side[1], z1: d.z + side[1] };
+    }),
   { x0: TABLE.x - 1.85, x1: TABLE.x + 1.85, z0: TABLE.z - 1.85, z1: TABLE.z + 1.85 },
   { x0: 7.5, x1: 8.9, z0: 0.35, z1: 1.05 },
   { x0: 9.0, x1: 9.95, z0: -1.5, z1: 0.5 },
@@ -1468,14 +1483,25 @@ export function createOffice(
   for (const [id, d] of Object.entries(DESKS)) {
     const dsk = desk(p);
     dsk.group.position.set(d.x, 0, d.z);
+    dsk.group.rotation.y = d.ry ?? 0;
     world.add(dsk.group);
+    if ((d.ry ?? 0) > 0) {
+      // Îlot : une cloison basse entre les deux bureaux collés, derrière les écrans.
+      const edge = deskPoint(id, 0, 0.4);
+      const divider = box(1.5, 0.42, 0.03, p.chair, 0.01, 0.8);
+      divider.position.set(edge.x, 0.99, edge.z);
+      divider.rotation.y = d.ry ?? 0;
+      world.add(divider);
+    }
     deskScreens.set(id, dsk.screen);
     for (const m of dsk.pick) {
       m.userData.desk = id;
       deskPicks.push(m);
     }
     const ch = chair(p.chair);
-    ch.position.set(d.x, 0, d.z - 0.92);
+    const chairAt = deskPoint(id, 0, -0.92);
+    ch.position.set(chairAt.x, 0, chairAt.z);
+    ch.rotation.y = d.ry ?? 0;
     world.add(ch);
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
@@ -1782,7 +1808,7 @@ export function createOffice(
       person.root.visible = true;
       person.path = [];
       person.pos = spot ? { ...spot.seat } : seatOf(person.id);
-      person.yaw = spot ? spot.yaw : 0;
+      person.yaw = spot ? spot.yaw : deskYaw(person.id);
       person.mode = spot ? "eat" : "sit";
       if (spot) plates[person.lunchSeat].visible = true;
     };
@@ -2035,7 +2061,7 @@ export function createOffice(
     const atDesk = target.mode === "sit";
     const seat = atDesk ? seatOf(target.id) : target.pos;
     // Derrière sa chaise, ou juste à côté de lui s'il traîne à la machine à café.
-    const behind = atDesk ? { x: seat.x + 0.25, z: seat.z - 0.75 } : { x: seat.x + 0.75, z: seat.z + 0.55 };
+    const behind = atDesk ? deskPoint(target.id, 0.25, -1.57) : { x: seat.x + 0.75, z: seat.z + 0.55 };
     florianBusy = true;
     // Jugé dès qu'il le repère ; pris en faute, il ne bouge plus jusqu'à l'arrivée de Florian.
     const guilty = lazy(target);
@@ -2444,7 +2470,7 @@ export function createOffice(
             cb?.();
           } else if (person.after === "sit") {
             person.mode = "sit";
-            person.yaw = 0;
+            person.yaw = deskYaw(person.id);
             if (person.cup) person.cup.visible = false;
           } else if (person.after === "relax") {
             person.mode = "relax";
