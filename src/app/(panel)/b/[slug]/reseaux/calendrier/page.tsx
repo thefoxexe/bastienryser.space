@@ -25,14 +25,14 @@ export default async function CalendarPage({ params, searchParams }: PageProps<"
     <div className="flex flex-col gap-4 px-4 pb-16 sm:px-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Link href={`?mois=${range.prev}`} className="grid size-8 place-items-center rounded-full bg-fill transition hover:bg-fill-strong" aria-label="Mois précédent">
+          <Link href={`?mois=${range.prev}`} scroll={false} className="grid size-8 place-items-center rounded-full bg-fill transition hover:bg-fill-strong" aria-label="Mois précédent">
             <ChevronLeft className="size-4" />
           </Link>
-          <Link href={`?mois=${range.next}`} className="grid size-8 place-items-center rounded-full bg-fill transition hover:bg-fill-strong" aria-label="Mois suivant">
+          <Link href={`?mois=${range.next}`} scroll={false} className="grid size-8 place-items-center rounded-full bg-fill transition hover:bg-fill-strong" aria-label="Mois suivant">
             <ChevronRight className="size-4" />
           </Link>
           <h2 className="ml-2 text-[22px] font-semibold capitalize">{range.label}</h2>
-          <Link href="?" className="ml-2 text-[13px] text-muted hover:text-text">
+          <Link href="?" scroll={false} className="ml-2 text-[13px] text-muted hover:text-text">
             Aujourd&apos;hui
           </Link>
         </div>

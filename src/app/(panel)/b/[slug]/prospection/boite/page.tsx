@@ -41,6 +41,7 @@ export default async function InboxPage({ params, searchParams }: PageProps<"/b/
             <Link
               key={v}
               href={`?vue=${v}`}
+              scroll={false}
               className={cn(
                 "rounded-[8px] px-3 py-1 text-[13px] font-medium transition",
                 (v === "reponses") === (filter === "replies") ? "bg-surface shadow-[0_1px_3px_rgb(0_0_0/0.12)]" : "text-muted hover:text-text",

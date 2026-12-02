@@ -114,6 +114,7 @@ export default async function ProspectionPage({ params, searchParams }: PageProp
             <Link
               key={f.value}
               href={`?filtre=${f.value}`}
+              scroll={false}
               className={cn("whitespace-nowrap rounded-full px-3 py-1 text-[13px] transition", f.value === filter.value ? "bg-ink text-ink-text" : "bg-fill text-muted hover:text-text")}
             >
               {f.label}
