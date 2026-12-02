@@ -327,24 +327,28 @@ class Person {
       this.cup = cup;
     }
     if (opts.gamer) {
-      // Manette blanche tenue devant lui, à hauteur des mains.
+      // Vraie manette dans la main droite (la gauche la tient aussi), assez grande pour se voir de tous les côtés.
       const pad = new THREE.Group();
       const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.4 });
       const black = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.5 });
-      const body = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.045, 0.1, 2, 0.02), white);
-      const touch = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.005, 0.04), black);
-      touch.position.set(0, 0.025, -0.01);
-      pad.add(body, touch);
+      const blue = new THREE.MeshBasicMaterial({ color: 0x3d7bff });
+      const body = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.05, 0.12, 2, 0.022), white);
+      const touch = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.05), black);
+      touch.position.set(0, 0.028, -0.012);
+      const light = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.004, 0.006), blue);
+      light.position.set(0, 0.027, -0.058);
+      pad.add(body, touch, light);
       for (const side of [-1, 1]) {
-        const grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), white);
-        grip.scale.set(1, 0.7, 1.4);
-        grip.position.set(side * 0.085, -0.008, 0.04);
-        pad.add(grip);
+        const grip = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 10), white);
+        grip.scale.set(1, 0.75, 1.5);
+        grip.position.set(side * 0.1, -0.01, 0.05);
+        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.018, 10), black);
+        stick.position.set(side * 0.04, 0.032, 0.022);
+        pad.add(grip, stick);
       }
-      pad.position.set(0, 0.12, 0.36);
-      pad.rotation.x = -0.5;
+      pad.castShadow = true;
       pad.visible = false;
-      this.torso.add(pad);
+      this.arms[1].elbow.add(pad);
       this.pad = pad;
     }
     this.head.position.y = 0.72;
@@ -631,14 +635,18 @@ class Person {
       if (this.mode !== "whip") this.head.rotation.y = this.mode === "walk" ? 0 : Math.sin(t * 0.6) * 0.5;
     }
     if (this.pad) {
+      // Assis : il ne tape pas, il joue. Les deux mains devant lui tiennent la manette, pouces qui s'agitent,
+      // et il se penche dans les virages.
       this.pad.visible = this.mode === "sit";
-      if (this.mode === "sit" && !(this.attention && t < this.attention.until)) {
-        // Manette en main : avant-bras rapprochés, pouces qui s'agitent, il se penche dans les virages.
-        for (const [a, side] of [[al, 1], [ar, -1]] as const) {
-          a.shoulder.rotation.set(-0.55, 0, side * -0.18);
-          a.elbow.rotation.set(-1.05 + Math.sin(t * 13 + side) * 0.04, side * 0.25, 0);
-        }
-        this.head.rotation.set(0.08, 0, 0);
+      if (this.mode === "sit") {
+        al.shoulder.rotation.set(-0.4, 0, 0.3);
+        al.elbow.rotation.set(-1.35 + Math.sin(t * 11) * 0.04, 0, 0);
+        ar.shoulder.rotation.set(-0.4, 0, -0.3);
+        ar.elbow.rotation.set(-1.35 + Math.sin(t * 13 + 1) * 0.04, 0, 0);
+        // La manette reste à plat, face à lui, entre ses deux mains.
+        this.pad.position.set(-0.13, -0.32, 0.04);
+        this.pad.rotation.set(-(ar.shoulder.rotation.x + ar.elbow.rotation.x) - 0.5, 0, 0.3);
+        this.head.rotation.set(0.12, 0, 0);
         this.torso.rotation.z = Math.sin(t * 0.9) * 0.09;
       } else this.torso.rotation.z = 0;
     }
@@ -792,23 +800,7 @@ function console5(x: number, z: number) {
     light.position.set(sx * 0.038, top + 0.2, 0.116);
     g.add(shell, light);
   }
-  // Manette posée à plat devant.
-  const pad = new THREE.Group();
-  const body = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.035, 0.08, 2, 0.015), white);
-  const touch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.004, 0.035), black);
-  touch.position.set(0, 0.019, -0.008);
-  pad.add(body, touch);
-  for (const sx of [-1, 1]) {
-    const grip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), white);
-    grip.scale.set(1, 0.7, 1.3);
-    grip.position.set(sx * 0.07, -0.004, 0.035);
-    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10), black);
-    stick.position.set(sx * 0.03, 0.022, 0.018);
-    pad.add(grip, stick);
-  }
-  pad.position.set(-0.3, top + 0.02, 0.2);
-  pad.rotation.y = 0.35;
-  g.add(pad);
+
   g.position.set(x, 0, z);
   return g;
 }
@@ -1022,122 +1014,6 @@ function boardTexture(data: BoardData, accent: string) {
 }
 
 /** Enseigne rétroéclairée derrière le CEO : logo et nom de l'entreprise. */
-/** Messagerie de Prab : liste de discussions et bulles de la conversation ouverte. */
-function chatScreen() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 146;
-  const x = c.getContext("2d")!;
-  x.fillStyle = "#ffffff";
-  x.fillRect(0, 0, 76, 146);
-  for (let i = 0; i < 6; i++) {
-    x.fillStyle = i === 0 ? "#eef0ee" : "#ffffff";
-    x.fillRect(0, 10 + i * 22, 76, 22);
-    x.fillStyle = "#25a35a";
-    x.beginPath();
-    x.arc(10, 21 + i * 22, 6, 0, Math.PI * 2);
-    x.fill();
-    x.fillStyle = "#c8cbc9";
-    x.fillRect(20, 17 + i * 22, 40, 3);
-    x.fillRect(20, 23 + i * 22, 28, 2);
-  }
-  x.fillStyle = "#efe9e1";
-  x.fillRect(76, 0, 180, 146);
-  x.fillStyle = "#1f7a4c";
-  x.fillRect(76, 0, 180, 16);
-  const bubbles = [
-    [false, 60],
-    [true, 70],
-    [false, 90],
-    [true, 50],
-    [false, 76],
-    [true, 84],
-  ] as const;
-  bubbles.forEach(([me, w], i) => {
-    x.fillStyle = me ? "#d6f5c9" : "#ffffff";
-    x.fillRect(me ? 248 - w : 84, 24 + i * 19, w, 13);
-  });
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Jeu de voiture vu de derrière (route en perspective, immeubles, compteur), redessiné 10 fois par seconde. */
-function gameScreen() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 146;
-  const x = c.getContext("2d")!;
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  let last = 0;
-  const draw = (t: number) => {
-    const W = 256;
-    const H = 146;
-    const horizon = 58;
-    const sky = x.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, "#f08a4b");
-    sky.addColorStop(1, "#f7c56b");
-    x.fillStyle = sky;
-    x.fillRect(0, 0, W, horizon);
-    // Immeubles qui défilent
-    for (let i = 0; i < 12; i++) {
-      const bx = ((i * 37 - t * 20) % 300 + 300) % 300 - 30;
-      const bh = 14 + ((i * 53) % 30);
-      x.fillStyle = i % 2 ? "#5b3d5e" : "#6e4a68";
-      x.fillRect(bx, horizon - bh, 26, bh);
-    }
-    x.fillStyle = "#3d6b3a";
-    x.fillRect(0, horizon, W, H - horizon);
-    // Route en perspective qui serpente
-    const curve = Math.sin(t * 0.6) * 40;
-    for (let y = horizon; y < H; y += 2) {
-      const k = (y - horizon) / (H - horizon);
-      const half = 8 + k * 120;
-      const cx = W / 2 + curve * (1 - k) * (1 - k);
-      x.fillStyle = "#47494d";
-      x.fillRect(cx - half, y, half * 2, 2);
-      if (Math.floor(k * 20 - t * 8) % 2 === 0) {
-        x.fillStyle = "#c9c9c9";
-        x.fillRect(cx - half - 3, y, 3, 2);
-        x.fillRect(cx + half, y, 3, 2);
-        x.fillStyle = "#f2f2f2";
-        x.fillRect(cx - 1 - k * 2, y, 2 + k * 4, 2);
-      }
-    }
-    // Voiture vue de derrière
-    const carX = W / 2 - 22 + Math.sin(t * 0.6 + 0.4) * 6;
-    x.fillStyle = "#c62f2f";
-    x.fillRect(carX, 112, 44, 18);
-    x.fillStyle = "#e14a3d";
-    x.fillRect(carX + 7, 102, 30, 12);
-    x.fillStyle = "#1c2330";
-    x.fillRect(carX + 10, 104, 24, 7);
-    x.fillStyle = "#ffcf5a";
-    x.fillRect(carX + 3, 118, 7, 4);
-    x.fillRect(carX + 34, 118, 7, 4);
-    x.fillStyle = "#111";
-    x.fillRect(carX - 2, 126, 9, 8);
-    x.fillRect(carX + 37, 126, 9, 8);
-    // Compteur
-    x.fillStyle = "rgba(0,0,0,0.45)";
-    x.fillRect(W - 62, H - 24, 56, 18);
-    x.fillStyle = "#fff";
-    x.font = "bold 12px -apple-system, sans-serif";
-    x.fillText(`${Math.round(118 + Math.sin(t * 0.8) * 24)} km/h`, W - 58, H - 11);
-    tex.needsUpdate = true;
-  };
-  draw(0);
-  return {
-    tex,
-    tick: (t: number) => {
-      if (t - last < 0.1) return;
-      last = t;
-      draw(t);
-    },
-  };
-}
-
 /** Fond d'écran des ordinateurs : l'outil interne de l'entreprise, à ses couleurs et avec son logo. */
 function screenWallpaper(brand: Brand, wordmark: HTMLImageElement | null) {
   const c = document.createElement("canvas");
@@ -1489,8 +1365,7 @@ export function createOffice(
   // Fond d'écran des ordinateurs aux couleurs de l'entreprise (logo ajouté dès qu'il est chargé).
   let wallTex = screenWallpaper(init.brand, null);
   const applyWall = () => {
-    for (const [id, m] of deskScreens) {
-      if (id === "conseil_business" || id === "conseil_web") continue;
+    for (const m of deskScreens.values()) {
       m.color.setHex(0x000000);
       m.map = wallTex;
       m.emissiveMap = wallTex;
@@ -1575,36 +1450,7 @@ export function createOffice(
     if (id === "conseil_business") world.add(console5(d.x + 0.6, d.z + 0.02));
   }
   deskScreens.set("ceo", ceoDesk.screen);
-  // L'écran de Prab : sa messagerie.
-  {
-    const m = deskScreens.get("conseil_web");
-    if (m) {
-      const chat = chatScreen();
-      m.color.setHex(0x000000);
-      m.map = chat;
-      m.emissiveMap = chat;
-      m.needsUpdate = true;
-    }
-  }
-  // L'écran d'Enzo : sa partie en cours (sa capture de jeu ; un jeu dessiné en attendant qu'elle charge).
-  const game = gameScreen();
-  let gameShot = false;
-  {
-    const m = deskScreens.get("conseil_business");
-    if (m) {
-      m.color.setHex(0x000000);
-      m.map = game.tex;
-      m.emissiveMap = game.tex;
-      m.needsUpdate = true;
-      new THREE.TextureLoader().load("/office/enzo-game.jpg", (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        m.map = tex;
-        m.emissiveMap = tex;
-        m.needsUpdate = true;
-        gameShot = true;
-      });
-    }
-  }
+
   for (const m of ceoDesk.pick) {
     m.userData.desk = "ceo";
     deskPicks.push(m);
@@ -2480,7 +2326,6 @@ export function createOffice(
     for (const ride of [...rides.values()]) if (ride.car.path.length) ride.car.step(dt);
     tyrant(t);
     deliver(t);
-    if (!gameShot) game.tick(t);
     animateHearts(t);
     for (const person of people.values()) {
       if (person.mode === "walk" && person.path.length) {
