@@ -43,7 +43,19 @@ export type OfficeStats = {
   published30: number;
 };
 
-export type OfficeState = { agents: Agent[]; events: OfficeEvent[]; stats: OfficeStats; generatedAt: string; /** Heure exacte du prochain e-mail de la commerciale. */ nextSendAt?: string | null };
+/** Une tâche à venir, à une heure réellement programmée (rien d'estimé). */
+export type Upcoming = { at: string; agent: AgentId | "florian"; text: string };
+
+export type OfficeState = {
+  agents: Agent[];
+  events: OfficeEvent[];
+  stats: OfficeStats;
+  generatedAt: string;
+  /** Heure exacte du prochain e-mail de la commerciale. */
+  nextSendAt?: string | null;
+  /** Ce qui est programmé : prochains e-mails, relances, publications. */
+  upcoming?: Upcoming[];
+};
 
 export const AGENT_META: Record<AgentId, { name: string; role: string; color: string; job: string }> = {
   chercheur: { name: "Léa", role: "Chercheuse", color: "#5b8def", job: "Cherche chaque jour des entreprises sur Google Maps (900 recherches gratuites par mois, réparties sur tous les jours)." },
@@ -266,6 +278,8 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     }),
   ];
 
+  const upcoming = await upcomingTasks(supabase, settings);
+
   const events: OfficeEvent[] = ((recentLogs.data ?? []) as { agent: AgentId; message: string; created_at: string }[])
     .filter((l) => l.agent in AGENT_META)
     .map((l) => ({ agent: l.agent, text: l.message, at: l.created_at }));
@@ -276,5 +290,85 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
     stats: { found30, emails30, contacted30, replies30, interested, scheduledPosts: scheduled, published30 },
     generatedAt: new Date().toISOString(),
     nextSendAt: settings.map((x) => x.next_send_at as string | null).filter(Boolean).sort()[0] ?? null,
+    upcoming,
   };
+}
+
+type Db = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * Le tableau « À venir » : uniquement des heures réellement programmées dans la base.
+ * - le prochain e-mail de Salma et de Chloé (heure fixée par l'agent) et l'entreprise qui le recevra :
+ *   le même choix que l'envoi (relances d'abord, puis la plus ancienne prête) ;
+ * - les relances validées dont la date n'est pas encore arrivée ;
+ * - les publications programmées sur les réseaux ;
+ * - la révision SCIA de Florian à midi (jours ouvrables).
+ */
+async function upcomingTasks(supabase: Db, settings: Record<string, unknown>[]): Promise<Upcoming[]> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const nameOf = (rel: unknown) => {
+    const r = (Array.isArray(rel) ? rel[0] : rel) as { name?: string } | null;
+    return r?.name ?? "une entreprise";
+  };
+  const nextOf = async (segment: "metier" | "fiduciaire", at: string | null): Promise<Upcoming | null> => {
+    if (!at) return null;
+    const { data } = await supabase
+      .from("prospect_messages")
+      .select("step, prospects(name)")
+      .eq("segment", segment)
+      .eq("direction", "out")
+      .eq("status", "approved")
+      .lte("scheduled_at", at)
+      .order("step", { ascending: false })
+      .order("scheduled_at")
+      .limit(1)
+      .maybeSingle();
+    const agent: AgentId = segment === "fiduciaire" ? "fiduciaire" : "commercial";
+    if (!data) return { at, agent, text: "Prochain envoi (aucun e-mail prêt pour l'instant)" };
+    const step = Number(data.step ?? 0);
+    return { at, agent, text: `${step > 0 ? `Relance ${step}` : "Premier e-mail"} à ${nameOf(data.prospects)}` };
+  };
+  const first = (col: string) => (settings.map((x) => x[col] as string | null).filter(Boolean).sort()[0] as string | undefined) ?? null;
+  const [salma, chloe, followups, posts] = await Promise.all([
+    nextOf("metier", first("next_send_at")),
+    nextOf("fiduciaire", first("fiduciary_next_send_at")),
+    supabase
+      .from("prospect_messages")
+      .select("step, scheduled_at, segment, prospects(name)")
+      .eq("direction", "out")
+      .eq("status", "approved")
+      .gt("step", 0)
+      .gt("scheduled_at", nowIso)
+      .order("scheduled_at")
+      .limit(6),
+    supabase.from("posts").select("title, scheduled_at").eq("status", "scheduled").gt("scheduled_at", nowIso).order("scheduled_at").limit(4),
+  ]);
+  const list: Upcoming[] = [];
+  if (salma) list.push(salma);
+  if (chloe) list.push(chloe);
+  for (const m of followups.data ?? []) {
+    list.push({
+      at: m.scheduled_at as string,
+      agent: m.segment === "fiduciaire" ? "fiduciaire" : "commercial",
+      text: `Relance ${m.step} à ${nameOf(m.prospects)} (au premier envoi possible)`,
+    });
+  }
+  for (const post of posts.data ?? []) {
+    list.push({ at: post.scheduled_at as string, agent: "community", text: `Publication : ${(post.title as string | null)?.trim() || "post sans titre"}` });
+  }
+  // Florian à midi : la prochaine révision SCIA (12 h 02, lundi à vendredi).
+  for (let d = 0; d < 7; d++) {
+    const day = new Date(now.getTime() + d * 86400_000);
+    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).format(day);
+    const wd = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", weekday: "short" }).format(day);
+    if (wd === "Sat" || wd === "Sun") continue;
+    const offset = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", timeZoneName: "shortOffset" }).formatToParts(day).find((x) => x.type === "timeZoneName")?.value ?? "GMT+1";
+    const h = Number(offset.replace("GMT", "") || "0");
+    const at = new Date(`${ymd}T12:02:00${h >= 0 ? "+" : "-"}${String(Math.abs(h)).padStart(2, "0")}:00`);
+    if (at.getTime() <= now.getTime() - 56 * 60_000) continue;
+    list.push({ at: at.toISOString(), agent: "florian", text: "Prend le poste d'Enzo et révise SCIA pendant la pause" });
+    break;
+  }
+  return list.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 8);
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Send, Settings2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
 import { backAt, onDuty, presenceOf, sciaLesson, zurichClock, type Schedule } from "@/lib/schedule";
@@ -394,7 +394,11 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           />
         ) : null}
 
-        {state.nextSendAt && !focused ? <NextMail at={state.nextSendAt} name={byId.get("commercial")?.name ?? "Salma"} /> : null}
+        {state.upcoming?.length && !focused ? (
+          <div className="absolute right-[max(0.75rem,calc(env(safe-area-inset-right)+0.5rem))] top-[max(3.25rem,calc(env(safe-area-inset-top)+3rem))] z-20 hidden max-h-[calc(100%-7rem)] w-[270px] overflow-y-auto rounded-[16px] bg-surface/92 p-3 shadow-[0_8px_28px_rgb(0_0_0/0.18)] backdrop-blur sm:block">
+            <Upcoming items={state.upcoming} agents={byId} />
+          </div>
+        ) : null}
 
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
@@ -473,6 +477,12 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         ) : null}
       </div>
 
+      {state.upcoming?.length ? (
+        <div className="border-t border-border px-4 py-3 sm:hidden">
+          <Upcoming items={state.upcoming} agents={byId} />
+        </div>
+      ) : null}
+
       {state.events.length ? (
         <ul className="scrollbar-none flex gap-2 overflow-x-auto border-t border-border px-4 py-3 sm:px-5">
           {state.events.slice(0, 10).map((e, i) => {
@@ -546,19 +556,36 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
   );
 }
 
-/** Compte à rebours du prochain e-mail, en bas à gauche du bureau. */
-function NextMail({ at, name }: { at: string; name: string }) {
+/** Tableau « À venir » : les prochaines tâches programmées (heures réelles, la plus proche en compte à rebours). */
+function Upcoming({ items, agents }: { items: NonNullable<OfficeState["upcoming"]>; agents: Map<Agent["id"], Agent> }) {
   const now = useNow();
-  const left = new Date(at).getTime() - now;
+  const fmt = (iso: string) => {
+    const d = new Date(iso);
+    const sameDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(d) === new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(now);
+    return new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: sameDay ? undefined : "short", hour: "2-digit", minute: "2-digit" }).format(d);
+  };
   return (
-    <div className="pointer-events-none absolute bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))] left-[max(0.75rem,calc(env(safe-area-inset-left)+0.5rem))] z-20 flex items-center gap-2.5 rounded-full bg-surface/90 py-1.5 pl-1.5 pr-3.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)] backdrop-blur">
-      <span className="grid size-7 place-items-center rounded-full bg-ink text-ink-text">
-        <Send className="size-3.5" />
-      </span>
-      <span className="text-[12px] leading-tight">
-        <span className="block text-muted">Prochain e-mail de {name}</span>
-        <span className="tabular block font-semibold">{left > 0 ? `dans ${countdown(left)}` : "envoi en cours…"}</span>
-      </span>
+    <div className="text-[12px]">
+      <p className="mb-2 px-0.5 text-[13px] font-semibold">À venir</p>
+      <ul className="flex flex-col gap-1.5">
+        {items.map((it, i) => {
+          const a = it.agent === "florian" ? null : agents.get(it.agent);
+          const left = new Date(it.at).getTime() - now;
+          return (
+            <li key={`${it.at}-${i}`} className="flex gap-2.5 rounded-[10px] bg-fill px-2.5 py-2">
+              <span className="tabular w-11 shrink-0 font-semibold">{fmt(it.at)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <span className="size-1.5 shrink-0 rounded-full" style={{ background: a?.color ?? "var(--ink)" }} />
+                  {a?.name ?? "Florian"}
+                  {i === 0 || left < 3600_000 ? <span className="tabular ml-auto text-[11px] font-normal text-muted">{left > 0 ? `dans ${countdown(left)}` : "maintenant"}</span> : null}
+                </span>
+                <span className="line-clamp-2 text-muted">{it.text}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
