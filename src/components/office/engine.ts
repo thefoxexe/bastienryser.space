@@ -87,6 +87,10 @@ const CEO_QUEUE: V2[] = [
 ];
 // Entrée principale : porte dans le mur du fond, entre le bureau du CEO et Léa.
 const DOOR = { x: -2.9, w: 1.2 };
+// Au-delà de HOUSE_FROM (distance caméra-cible), le bureau se referme en maison : murs relevés, fenêtres, toit qui se pose.
+const HOUSE_FROM = 30;
+const HOUSE_FULL = 37;
+const HOUSE_MAX = 46;
 const DOOR_IN = { x: DOOR.x, z: -6.4 };
 const DOOR_OUT = { x: DOOR.x, z: -7.8 };
 // Derrière le bâtiment (presque invisible depuis la caméra) : petit parking de 3 places et route d'accès.
@@ -212,8 +216,8 @@ function route(from: V2, to: V2): V2[] {
 
 function palette(dark: boolean) {
   return dark
-    ? { bg: 0x0b0c0e, floor: 0x4a3f34, floor2: 0x1d1b19, wall: 0x2c2f34, desk: 0x8a6a4c, deskTop: 0x4a4540, chair: 0x2b2d31, glass: 0x9fc6ff, rug: 0x3a3530, ground: 0x1a1c1e, asphalt: 0x26282b, road: 0x1f2124, hemi: 0.8, sun: 1.1, lamp: 2.4 }
-    : { bg: 0xf3f1ee, floor: 0xd9c3a3, floor2: 0xe8e2d8, wall: 0xf7f6f3, desk: 0xc9a27a, deskTop: 0xf2ede6, chair: 0x3a3d42, glass: 0xbfd8ff, rug: 0xd8d2c8, ground: 0xe3ddd2, asphalt: 0x8f9296, road: 0x6f7276, hemi: 1.0, sun: 1.6, lamp: 0.7 };
+    ? { bg: 0x0b0c0e, floor: 0x4a3f34, floor2: 0x1d1b19, wall: 0x2c2f34, desk: 0x8a6a4c, deskTop: 0x4a4540, chair: 0x2b2d31, glass: 0x9fc6ff, rug: 0x3a3530, ground: 0x1a1c1e, asphalt: 0x26282b, road: 0x1f2124, roof: 0x1c1e21, trim: 0x16171a, hemi: 0.8, sun: 1.1, lamp: 2.4 }
+    : { bg: 0xf3f1ee, floor: 0xd9c3a3, floor2: 0xe8e2d8, wall: 0xf7f6f3, desk: 0xc9a27a, deskTop: 0xf2ede6, chair: 0x3a3d42, glass: 0xbfd8ff, rug: 0xd8d2c8, ground: 0xe3ddd2, asphalt: 0x8f9296, road: 0x6f7276, roof: 0x3b3e43, trim: 0x2a2c30, hemi: 1.0, sun: 1.6, lamp: 0.7 };
 }
 
 const SKINS = [0xf2d2b6, 0xd9a77c, 0x8d5a3b, 0xf0c9a5, 0xb57a52, 0x6e4630];
@@ -1594,7 +1598,7 @@ export function createOffice(
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
   controls.minDistance = 6;
-  controls.maxDistance = 24;
+  controls.maxDistance = HOUSE_MAX;
   // Tour complet du bureau : les murs côté caméra s'abaissent pour qu'on voie toujours dedans.
   controls.minPolarAngle = 0.3;
   controls.maxPolarAngle = 1.25;
@@ -2061,15 +2065,115 @@ export function createOffice(
   clock.group.position.set(9.94, 2.55, -3.45);
   clock.group.rotation.y = -Math.PI / 2;
   world.add(clock.group);
+  // Vu de loin, c'est une maison : fenêtres sur les façades et toit à deux pans.
+  const winGlass = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.12, metalness: 0.7 });
+  const trimMat = themed("trim", 0.5);
+  const window3d = (w: number, h: number) => {
+    const g = new THREE.Group();
+    const fr = new THREE.Mesh(new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.05, 2, 0.02), trimMat);
+    const gl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), winGlass);
+    gl.position.z = 0.03;
+    const mull = new THREE.Mesh(new THREE.BoxGeometry(0.05, h, 0.03), trimMat);
+    mull.position.z = 0.045;
+    const sill = new THREE.Mesh(new RoundedBoxGeometry(w + 0.34, 0.06, 0.16, 2, 0.02), trimMat);
+    sill.position.set(0, -h / 2 - 0.1, 0.06);
+    g.add(fr, gl, mull, sill);
+    return g;
+  };
+  const facade = (x: number, z: number, rotY: number, w = 2.0, h = 1.5) => {
+    const win = window3d(w, h);
+    win.position.set(x, 1.85, z);
+    win.rotation.y = rotY;
+    world.add(win);
+    return win;
+  };
+  const frontWins = [-7.4, -2.5, 2.5, 7.4].map((x) => facade(x, 5.01, 0));
+  const backWins = [-7.4, 1.6, 6.6].map((x) => facade(x, -7.31, Math.PI));
+  const leftWins = [-4.4, 1.9].map((z) => facade(-10.31, z, -Math.PI / 2, 2.4));
+  const rightWins = [-4.4, 1.9].map((z) => facade(10.31, z, Math.PI / 2, 2.4));
+  const tiles = document.createElement("canvas");
+  tiles.width = tiles.height = 64;
+  const tc = tiles.getContext("2d")!;
+  tc.fillStyle = "#ffffff";
+  tc.fillRect(0, 0, 64, 64);
+  tc.fillStyle = "#9a9a9a";
+  tc.fillRect(0, 58, 64, 6);
+  const tileTex = new THREE.CanvasTexture(tiles);
+  tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping;
+  tileTex.repeat.set(1, 24);
+  const roofMat = themed("roof", 0.8);
+  roofMat.map = tileTex;
+  const gableMat = themed("wall", 0.95);
+  const ridgeMat = themed("trim", 0.5);
+  const roofMats = [roofMat, gableMat, ridgeMat, trimMat];
+  const roof = new THREE.Group();
+  const RISE = 0.4;
+  const halfD = 6.55;
+  const slopeLen = halfD / Math.cos(RISE);
+  for (const side of [-1, 1]) {
+    const slope = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.16, slopeLen + 0.1), roofMat);
+    slope.position.set(0, (halfD / 2) * Math.tan(RISE), -1.15 + (side * halfD) / 2);
+    slope.rotation.x = side * RISE;
+    slope.castShadow = true;
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(21.5, 0.18, 0.08), trimMat);
+    fascia.position.set(0, -0.06, -1.15 + side * (halfD + 0.02));
+    roof.add(slope, fascia);
+  }
+  const gHalf = 6.15;
+  const gShape = new THREE.Shape([new THREE.Vector2(-gHalf, 0), new THREE.Vector2(gHalf, 0), new THREE.Vector2(0, gHalf * Math.tan(RISE))]);
+  for (const x of [-10.3, 10.0]) {
+    const gable = new THREE.Mesh(new THREE.ExtrudeGeometry(gShape, { depth: 0.3, bevelEnabled: false }), gableMat);
+    gable.rotation.y = Math.PI / 2;
+    gable.position.set(x, 0, -1.15);
+    roof.add(gable);
+  }
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(21.6, 0.14, 0.34), ridgeMat);
+  ridge.position.set(0, halfD * Math.tan(RISE) + 0.1, -1.15);
+  const chimney = new THREE.Mesh(new RoundedBoxGeometry(0.8, 1.6, 0.8, 2, 0.04), gableMat);
+  chimney.position.set(5.2, 2.2, -4.2);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), ridgeMat);
+  cap.position.set(5.2, 3.04, -4.2);
+  roof.add(ridge, chimney, cap);
+  roof.position.y = 3.6;
+  roof.visible = false;
+  world.add(roof);
   const cutaways = [
-    { walls: [wallBackL, wallBackR], hung: backHung, outside: (c: THREE.Vector3) => c.z < -7.4, k: 1 },
-    { walls: [wallLeft], hung: [bezel, bigScreen], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
-    { walls: [wallRight], hung: [tvFrame, tvScreen, clock.group, upBoard, upFrame], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
-    { walls: [wallFront], hung: [], outside: (c: THREE.Vector3) => c.z > 5.1, k: 1 },
+    { walls: [wallBackL, wallBackR], hung: [...backHung, ...backWins], outside: (c: THREE.Vector3) => c.z < -7.4, k: 1 },
+    { walls: [wallLeft], hung: [bezel, bigScreen, ...leftWins], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
+    { walls: [wallRight], hung: [tvFrame, tvScreen, clock.group, upBoard, upFrame, ...rightWins], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
+    { walls: [wallFront], hung: [...frontWins], outside: (c: THREE.Vector3) => c.z > 5.1, k: 1 },
   ];
+  let house = 0;
+  let houseShown = -1;
+  const updateHouse = () => {
+    const d = camera.position.distanceTo(controls.target);
+    // Le brouillard suit la caméra : la maison reste nette de loin, l'horizon se fond toujours.
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = Math.max(30, d + 5);
+      scene.fog.far = Math.max(55, d + 30);
+    }
+    const t = THREE.MathUtils.clamp((d - HOUSE_FROM) / (HOUSE_FULL - HOUSE_FROM), 0, 1);
+    house += (t - house) * 0.12;
+    if (Math.abs(house - t) < 0.002) house = t;
+    if (house === houseShown) return;
+    houseShown = house;
+    // Le toit descend du ciel en apparaissant, une fois les murs relevés.
+    const r = THREE.MathUtils.smoothstep(house, 0.35, 1);
+    roof.visible = r > 0.01;
+    roof.position.y = 3.6 + (1 - r) * (1 - r) * 6;
+    for (const m of roofMats) {
+      const tr = r < 0.999;
+      if (m.transparent !== tr) {
+        m.transparent = tr;
+        m.needsUpdate = true;
+      }
+      m.opacity = r;
+    }
+  };
   const updateCutaways = () => {
+    updateHouse();
     for (const cut of cutaways) {
-      const want = cut.outside(camera.position) ? 0.08 : 1;
+      const want = cut.outside(camera.position) && house < 0.3 ? 0.08 : 1;
       if (Math.abs(cut.k - want) < 0.002) continue;
       cut.k += (want - cut.k) * 0.18;
       if (Math.abs(cut.k - want) < 0.01) cut.k = want;
@@ -3139,7 +3243,7 @@ export function createOffice(
       if (preview) return;
       const dir = camera.position.clone().sub(controls.target);
       const dist = roomy ? 25 : 18.4;
-      controls.maxDistance = roomy ? 30 : 24;
+      controls.maxDistance = HOUSE_MAX;
       // En plein écran, la page ne défile plus : tous les gestes vont au bureau (pincer, glisser à deux doigts, molette).
       controls.enableZoom = roomy;
       renderer.domElement.style.touchAction = roomy ? "none" : "pan-y";
