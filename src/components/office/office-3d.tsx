@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Send, Settings2, X } from "lucide-react";
 import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
-import { backAt, onDuty, presenceOf, zurichClock, type Schedule } from "@/lib/schedule";
+import { backAt, onDuty, presenceOf, sciaLesson, zurichClock, type Schedule } from "@/lib/schedule";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
@@ -379,7 +379,8 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
             brand={{ name: brand.name, color: brand.color, wordmarkUrl: brand.wordmarkUrl ?? null }}
             asleep={
               // Seul l'ordinateur du CEO reste allumé ; les autres sont en veille hors de leurs horaires.
-              screenOf === "ceo"
+              // À midi, Florian révise SCIA sur le poste d'Enzo : l'écran reste allumé.
+              screenOf === "ceo" || (screenOf === "conseil_business" && sciaLesson())
                 ? null
                 : STAFF_NAME[screenOf]
                   ? onDuty(STAFF_HOURS)

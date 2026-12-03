@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Inbox, Loader2, MapPin, Search, Send, X } from "lucide-react";
 import { cn } from "@/components/ui/cn";
+import { sciaLesson } from "@/lib/schedule";
 import { countdown, useNow } from "@/components/countdown";
 
 /** Ce que montre l'ordinateur d'un agent : une petite application alimentée par ses vraies données. */
@@ -145,7 +146,7 @@ export function AgentScreen({
   onClose,
   prospectionHref,
   brand,
-  asleep = null,
+  asleep: sleeping = null,
 }: {
   who: Who;
   onClose: () => void;
@@ -154,6 +155,8 @@ export function AgentScreen({
   asleep?: { back: string } | null;
 }) {
   const now = useNow();
+  const lesson = who.id === "conseil_business" && sciaLesson(new Date(now));
+  const asleep = lesson ? null : sleeping;
   const stage = useRef<HTMLDivElement>(null);
   const size = useMonitorSize(stage);
   useEffect(() => {
@@ -181,7 +184,7 @@ export function AgentScreen({
               )}
               <span className="h-4 w-px shrink-0 bg-white/15" />
               <span className="truncate text-[13px] font-semibold">
-                {APP[who.id] ?? "Écran"} <span className="font-normal text-white/55">· {who.name}</span>
+                {lesson ? "SCIA Engineer" : (APP[who.id] ?? "Écran")} <span className="font-normal text-white/55">· {lesson ? "Florian" : who.name}</span>
               </span>
               <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/70 @sm:inline-flex">
                 <span className={cn("size-1.5 rounded-full", asleep ? "bg-white/35" : "animate-pulse bg-[var(--green)]")} /> {asleep ? "en veille" : "en direct"}
@@ -206,8 +209,9 @@ export function AgentScreen({
             {asleep ? <Standby brand={brand} name={who.name} back={asleep.back} /> : null}
             {!asleep && who.id === "ceo" ? <CeoApp /> : null}
             {!asleep && who.id === "conseil_business" ? (
+              // À midi, c'est Florian qui est au poste d'Enzo : il révise SCIA.
               // eslint-disable-next-line @next/next/no-img-element
-              <img src="/office/enzo-game.jpg" alt="La partie d'Enzo" className="block size-full object-cover" />
+              <img src={lesson ? "/office/florian-scia.jpg" : "/office/enzo-game.jpg"} alt={lesson ? "SCIA Engineer, ouvert par Florian" : "La partie d'Enzo"} className="block size-full object-cover" />
             ) : null}
             {!asleep && who.id === "conseil_web" ? <ChatApp /> : null}
             {!asleep && who.id === "chercheur" ? <MapsApp /> : null}

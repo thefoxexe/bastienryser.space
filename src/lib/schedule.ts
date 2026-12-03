@@ -21,6 +21,15 @@ export function zurichClock(d = new Date()) {
   return { day, minute: (Number(parts.hour) % 24) * 60 + Number(parts.minute) };
 }
 
+/**
+ * Pause de midi au bureau 3D : pendant qu'Enzo mange, Florian n'a pas le droit de manger.
+ * De 12 h 02 à 12 h 58 (jours ouvrables), il s'installe au poste d'Enzo et révise SCIA.
+ */
+export function sciaLesson(d = new Date()) {
+  const { day, minute } = zurichClock(d);
+  return day >= 1 && day <= 5 && minute >= 12 * 60 + 2 && minute < 12 * 60 + 58;
+}
+
 export function onDuty(s: Schedule | null | undefined, d = new Date()) {
   const sch = s ?? DEFAULT_SCHEDULE;
   const { day, minute } = zurichClock(d);

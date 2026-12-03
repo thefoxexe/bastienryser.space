@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { zurichClock } from "@/lib/schedule";
+import { sciaLesson, zurichClock } from "@/lib/schedule";
 
 export type EngineAgent = {
   id: string;
@@ -241,6 +241,8 @@ class Person {
   token = 0;
   /** Florian : marche raide, mains dans le dos, fouet à la main quand il sévit. */
   tyrant = false;
+  /** Florian à midi, au poste d'Enzo : il révise SCIA au lieu de manger. */
+  studying = false;
   whip: THREE.Group | null = null;
   whipK = 0;
   /** Sursaut quand il prend un coup de fouet (0 à 1). */
@@ -660,7 +662,7 @@ class Person {
       ar.shoulder.rotation.z = 0.06;
       this.head.rotation.y = Math.sin(t * 0.8) * 0.2;
     }
-    if (this.tyrant && this.mode === "sit") {
+    if (this.tyrant && this.mode === "sit" && !this.studying) {
       // À son poste : bras croisés, il balaie la salle du regard.
       for (const [a, side] of [[al, 1], [ar, -1]] as const) {
         a.shoulder.rotation.set(-0.45, 0, side * 0.1);
@@ -1805,7 +1807,7 @@ export function createOffice(
         // Absent : écran en veille (noir). À table : écran de veille sombre.
         // Fond d'écran de l'entreprise : lumineux quand il travaille, tamisé sinon, éteint quand il n'est pas là.
         scr.emissive.setHex(presence === "away" || a.status === "off" ? 0x000000 : a.status === "alert" ? 0xff8080 : 0xffffff);
-        scr.emissiveIntensity = presence === "lunch" ? 0.18 : on ? 1.15 : 0.55;
+        scr.emissiveIntensity = presence === "lunch" ? (a.id === "conseil_business" && sciaLesson() ? 1.15 : 0.18) : on ? 1.15 : 0.55;
       }
     });
   }
@@ -2059,6 +2061,19 @@ export function createOffice(
       return;
     }
     if (!open || florianBusy || florian.mode === "walk" || florian.mode === "whip") return;
+    // Midi : Enzo mange, Florian prend sa place et révise SCIA (pas de tournée pendant ce temps).
+    const lesson = sciaLesson();
+    if (lesson !== florian.studying) {
+      florian.studying = lesson;
+      florian.status = lesson ? "working" : "idle";
+      tourLeft = 0;
+      nextTour = now + 70 + Math.random() * 90;
+      const scr = deskScreens.get("conseil_business");
+      if (scr && people.get("conseil_business")?.presence === "lunch") scr.emissiveIntensity = lesson ? 1.15 : 0.18;
+      send(florian, lesson ? seatOf("conseil_business") : FLORIAN_POST, "sit");
+      return;
+    }
+    if (florian.studying) return;
     if (florian.mode === "sit") {
       // Assis à son poste ; de temps en temps, il se lève pour une tournée de quelques postes.
       if (now < nextTour) return;
@@ -2492,7 +2507,7 @@ export function createOffice(
             cb?.();
           } else if (person.after === "sit") {
             person.mode = "sit";
-            person.yaw = deskYaw(person.id);
+            person.yaw = deskYaw(person.studying ? "conseil_business" : person.id);
             if (person.cup) person.cup.visible = false;
           } else if (person.after === "relax") {
             person.mode = "relax";
