@@ -298,6 +298,13 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
       if (!error) {
         handled++;
         await log(db, "courrier", s.business_id, `E-mail de ${m.fromName || m.from} : « ${m.subject.slice(0, 120) || "sans objet"} »`);
+        const preview = m.text.replace(/\s+/g, " ").trim().slice(0, 140);
+        await sendAll(db, {
+          title: `E-mail de ${m.fromName || m.from}`,
+          body: [m.subject.slice(0, 120) || "Sans objet", preview].filter(Boolean).join("\n"),
+          url: "/",
+          tag: `mail-${m.messageId ?? Date.now()}`,
+        }).catch(() => {});
       }
       continue;
     }
@@ -342,21 +349,29 @@ async function processInbox(db: SupabaseClient, s: Settings, box: MailBox) {
     await log(db, "courrier", s.business_id, `Réponse de ${prospect.name} classée « ${verdict.label} » : ${verdict.resume}`);
 
     if (verdict.label === "auto_reply") continue;
+    const page = `/b/${await slugOf(db, s.business_id)}/prospection/${prospect.id}`;
     if (verdict.label === "stop") {
       await stopProspect(db, prospect, "Demande de la personne (réponse)");
+      await sendAll(db, { title: `Désinscription : ${prospect.name}`, body: `${verdict.resume}\nPlus aucun e-mail ne lui sera envoyé.`, url: page, tag: `prospect-${prospect.id}` }).catch(() => {});
       continue;
     }
     // Une vraie réponse arrête les relances automatiques.
     await db.from("prospect_messages").update({ status: "cancelled" }).eq("prospect_id", prospect.id).in("status", ["draft", "approved"]);
     const status = verdict.label === "interested" ? "interested" : verdict.label === "not_interested" ? "not_interested" : "replied";
     await db.from("prospects").update({ status, updated_at: new Date().toISOString() }).eq("id", prospect.id);
+    // Chaque vraie réponse traitée par Noah part en notification sur l'app (les réponses automatiques non).
+    await sendAll(db, {
+      title:
+        verdict.label === "interested"
+          ? `${prospect.segment === "fiduciaire" ? "Fiduciaire intéressée" : "Prospect intéressé"} : ${prospect.name}`
+          : verdict.label === "not_interested"
+            ? `Pas intéressé : ${prospect.name}`
+            : `Réponse de ${prospect.name}`,
+      body: verdict.resume,
+      url: page,
+      tag: `prospect-${prospect.id}`,
+    }).catch(() => {});
     if (verdict.label !== "not_interested") {
-      await sendAll(db, {
-        title: verdict.label === "interested" ? `${prospect.segment === "fiduciaire" ? "Fiduciaire intéressée" : "Prospect intéressé"} : ${prospect.name}` : `Réponse de ${prospect.name}`,
-        body: verdict.resume,
-        url: `/b/${await slugOf(db, s.business_id)}/prospection/${prospect.id}`,
-        tag: `prospect-${prospect.id}`,
-      }).catch(() => {});
       await logActivity(db, { business_id: s.business_id, kind: "prospect.reply", message: `${prospect.name} : ${verdict.resume}` });
     }
   }
