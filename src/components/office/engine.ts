@@ -4,6 +4,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { TessellateModifier } from "three/examples/jsm/modifiers/TessellateModifier.js";
 import { sciaLesson, zurichClock } from "@/lib/schedule";
 
 export type EngineAgent = {
@@ -820,142 +822,157 @@ export function sportsCar(env: THREE.Texture | null) {
   const trim = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.35, metalness: 0.4 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.12, metalness: 1, envMap: env, envMapIntensity: 1.2 });
   const W = 1.72; // largeur aux portes
-  const extrude = (shape: THREE.Shape, depth: number, mat: THREE.Material, bevel = 0.07) => {
-    const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 5, curveSegments: 28 });
+  const WR = 0.35; // rayon des roues (grandes jantes, pneus taille basse)
+  const FX = 1.2; // essieu avant
+  const RX = -1.22; // essieu arrière
+  // Carrosserie : un profil latéral extrudé en une coque, puis sculptée sommet par sommet
+  // (capot creusé entre les ailes, flancs qui rentrent vers le haut, nez et poupe resserrés), et lissée.
+  const ss = (e0: number, e1: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const B = 0.08;
+  const sculpt = (shape: THREE.Shape, depth: number, steps: number, fn: (x: number, y: number, z: number) => [number, number, number], mat: THREE.Material) => {
+    let geo: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, { depth, steps, bevelEnabled: true, bevelThickness: B, bevelSize: B, bevelSegments: 6, curveSegments: 40 });
     geo.translate(0, 0, -depth / 2);
+    // Flancs découpés finement : la sculpture reste lisse (pas de grandes facettes).
+    geo = new TessellateModifier(0.09, 8).modify(geo);
+    geo.deleteAttribute("normal");
+    geo.deleteAttribute("uv");
+    geo = mergeVertices(geo, 1e-4);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const [nx, ny, nz] = fn(pos.getX(i), pos.getY(i), pos.getZ(i));
+      pos.setXYZ(i, nx, ny, nz);
+    }
+    geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat);
     m.castShadow = true;
     m.receiveShadow = true;
     return m;
   };
-  const WR = 0.33; // rayon des roues
-  const FX = 1.2; // essieu avant
-  const RX = -1.22; // essieu arrière
-  // Caisse : profil latéral (arrière à gauche) avec les passages de roue. Deux variantes du dessus :
-  // « aile » pour les flancs (ailes avant hautes, qui portent les phares) et « capot » au centre, plus bas.
-  const profile = (fender: boolean) => {
-    const sh = new THREE.Shape();
-    sh.moveTo(-1.86, 0.2);
-    sh.quadraticCurveTo(-2.0, 0.24, -1.99, 0.46);
-    sh.quadraticCurveTo(-1.98, 0.7, -1.8, 0.77);
-    sh.quadraticCurveTo(-1.55, 0.82, -1.3, 0.82);
-    sh.lineTo(0.55, 0.8);
-    if (fender) {
-      sh.quadraticCurveTo(1.15, 0.79, 1.62, 0.74);
-      sh.quadraticCurveTo(1.93, 0.69, 1.97, 0.45);
-    } else {
-      sh.quadraticCurveTo(1.15, 0.74, 1.65, 0.58);
-      sh.quadraticCurveTo(1.93, 0.5, 1.97, 0.4);
-    }
-    sh.quadraticCurveTo(1.98, 0.22, 1.82, 0.18);
-    sh.lineTo(FX + 0.4, 0.18);
-    sh.lineTo(FX + 0.4, WR);
-    sh.absarc(FX, WR, 0.4, 0, Math.PI, false);
-    sh.lineTo(FX - 0.4, 0.18);
-    sh.lineTo(RX + 0.42, 0.18);
-    sh.lineTo(RX + 0.42, WR);
-    sh.absarc(RX, WR, 0.42, 0, Math.PI, false);
-    sh.lineTo(RX - 0.42, 0.18);
-    sh.lineTo(-1.86, 0.2);
-    return sh;
-  };
-  const B = 0.06;
-  g.add(extrude(profile(false), W - 0.4 - 2 * B, paint, B));
-  for (const sz of [-1, 1]) {
-    const side = extrude(profile(true), 0.22, paint, B);
-    side.position.z = sz * (W / 2 - 0.17);
-    g.add(side);
-  }
-  // Pavillon fastback, plus étroit que la caisse : toit peint.
+  const body = new THREE.Shape();
+  body.moveTo(-1.86, 0.2);
+  body.quadraticCurveTo(-2.0, 0.24, -1.99, 0.46);
+  body.quadraticCurveTo(-1.98, 0.7, -1.8, 0.77);
+  body.quadraticCurveTo(-1.55, 0.86, -1.2, 0.85);
+  body.quadraticCurveTo(-0.4, 0.82, 0.55, 0.81);
+  body.quadraticCurveTo(1.15, 0.8, 1.62, 0.75);
+  body.quadraticCurveTo(1.93, 0.69, 1.97, 0.45);
+  body.quadraticCurveTo(1.98, 0.22, 1.82, 0.18);
+  body.lineTo(FX + 0.42, 0.18);
+  body.lineTo(FX + 0.42, WR);
+  body.absarc(FX, WR, 0.42, 0, Math.PI, false);
+  body.lineTo(FX - 0.42, 0.18);
+  body.lineTo(RX + 0.44, 0.18);
+  body.lineTo(RX + 0.44, WR);
+  body.absarc(RX, WR, 0.44, 0, Math.PI, false);
+  body.lineTo(RX - 0.44, 0.18);
+  body.lineTo(-1.86, 0.2);
+  const hw = W / 2;
+  const bodyMesh = sculpt(body, W - 2 * B, 16, (x, y, z) => {
+    const u = Math.min(1, Math.abs(z) / hw);
+    // Vue de dessus : le nez et la poupe se resserrent.
+    const plan = 1 - 0.14 * ss(1.3, 2.08, x) - 0.08 * ss(1.45, 2.08, -x);
+    // Flancs qui rentrent au-dessus de la ceinture, bas de caisse rentré.
+    const tumble = 1 - 0.1 * ss(0.55, 0.88, y) - 0.05 * (1 - ss(0.18, 0.34, y));
+    // Capot creusé entre les deux ailes ; capot moteur légèrement creusé entre les hanches.
+    const hood = 0.18 * ss(0.5, 0.95, x) * Math.pow(1 - u * u, 2) * ss(0.48, 0.72, y);
+    const deck = 0.06 * ss(0.6, 1.1, -x) * Math.pow(1 - u * u, 2) * ss(0.6, 0.8, y);
+    return [x, y - hood - deck, z * plan * tumble];
+  }, paint);
+  g.add(bodyMesh);
+  // Pavillon fastback : rentre fortement vers le toit et se resserre vers l'arrière.
   const cabin = new THREE.Shape();
-  cabin.moveTo(-1.72, 0.8);
+  cabin.moveTo(-1.74, 0.79);
   cabin.quadraticCurveTo(-1.1, 1.1, -0.55, 1.2);
   cabin.quadraticCurveTo(-0.15, 1.25, 0.1, 1.21);
   cabin.quadraticCurveTo(0.38, 1.1, 0.66, 0.8);
-  cabin.lineTo(-1.72, 0.8);
-  const CW = 1.1;
-  g.add(extrude(cabin, CW, paint, B));
-  // Vitres : panneaux posés sur le pavillon (pare-brise, lunette, vitres latérales).
+  cabin.lineTo(-1.74, 0.79);
+  const CW = 1.22;
+  const cabinTaper = (x: number, y: number) => (1 - 0.3 * ss(0.84, 1.24, y)) * (1 - 0.16 * ss(1.0, 1.75, -x));
+  g.add(sculpt(cabin, CW - 2 * B, 8, (x, y, z) => [x, y, z * cabinTaper(x, y)], paint));
+  // Vitres : pare-brise et lunette posés sur le pavillon, vitres latérales qui suivent sa pente.
   const pane = (ax: number, ay: number, bx: number, by: number, width: number) => {
     const len = Math.hypot(bx - ax, by - ay);
     const ang = Math.atan2(by - ay, bx - ax);
     const m = new THREE.Mesh(new RoundedBoxGeometry(len, 0.012, width, 2, 0.005), glass);
-    // Normale tournée vers l'extérieur (vers le haut) pour poser la vitre sur la carrosserie.
     const flip = Math.cos(ang) < 0 ? -1 : 1;
-    const nx = -Math.sin(ang) * flip;
-    const ny = Math.cos(ang) * flip;
-    m.position.set((ax + bx) / 2 + nx * (B + 0.008), (ay + by) / 2 + ny * (B + 0.008), 0);
+    m.position.set((ax + bx) / 2 - Math.sin(ang) * flip * (B + 0.006), (ay + by) / 2 + Math.cos(ang) * flip * (B + 0.006), 0);
     m.rotation.z = ang;
     g.add(m);
   };
-  pane(0.62, 0.83, 0.13, 1.19, CW + 0.04);
-  pane(-0.5, 1.2, -1.22, 1.0, CW - 0.12);
-  const side = new THREE.Shape();
-  side.moveTo(-1.15, 0.86);
-  side.quadraticCurveTo(-0.8, 1.08, -0.45, 1.15);
-  side.quadraticCurveTo(-0.05, 1.2, 0.13, 1.15);
-  side.quadraticCurveTo(0.33, 1.04, 0.52, 0.86);
-  side.lineTo(-1.15, 0.86);
+  pane(0.6, 0.86, 0.16, 1.18, CW * 0.86);
+  pane(-0.52, 1.2, -1.2, 1.01, CW * 0.6);
+  const sideWin = new THREE.Shape();
+  sideWin.moveTo(-1.12, 0.88);
+  sideWin.quadraticCurveTo(-0.8, 1.08, -0.45, 1.15);
+  sideWin.quadraticCurveTo(-0.05, 1.2, 0.13, 1.15);
+  sideWin.quadraticCurveTo(0.33, 1.05, 0.5, 0.88);
+  sideWin.lineTo(-1.12, 0.88);
   for (const sz of [-1, 1]) {
-    const pn = new THREE.Mesh(new THREE.ShapeGeometry(side, 24), glass);
-    pn.position.z = sz * (CW / 2 + B + 0.004);
-    g.add(pn);
+    const geo = new THREE.ShapeGeometry(sideWin, 24);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, sz * ((CW / 2) * cabinTaper(pos.getX(i), pos.getY(i)) + 0.006));
+    geo.computeVertexNormals();
+    g.add(new THREE.Mesh(geo, glass));
     const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.24, 0.01), trim);
-    pillar.position.set(-0.24, 1.01, sz * (CW / 2 + B + 0.008));
-    pillar.rotation.z = -0.3;
+    const py = 1.01;
+    pillar.position.set(-0.24, py, sz * ((CW / 2) * cabinTaper(-0.24, py) + 0.01));
+    pillar.rotation.set(sz * 0.25, 0, -0.3);
     g.add(pillar);
   }
-  // Phares ronds au bout des ailes, avec anneau lumineux à 4 points.
+  // Phares ronds au sommet des ailes, avec anneau lumineux à 4 points.
   const lens = new THREE.MeshPhysicalMaterial({ color: 0xe8eef2, roughness: 0.05, metalness: 0.2, envMap: env, envMapIntensity: 1.5 });
   const drl = new THREE.MeshBasicMaterial({ color: 0xffffff });
   for (const sz of [-1, 1]) {
     const lamp = new THREE.Group();
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.12, 36), paint);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.125, 0.12, 36), paint);
     bowl.rotation.z = Math.PI / 2;
-    const glassLamp = new THREE.Mesh(new THREE.SphereGeometry(0.125, 36, 16, 0, Math.PI * 2, 0, Math.PI / 2.4), lens);
+    const glassLamp = new THREE.Mesh(new THREE.SphereGeometry(0.118, 36, 16, 0, Math.PI * 2, 0, Math.PI / 2.4), lens);
     glassLamp.rotation.z = -Math.PI / 2;
     glassLamp.position.x = 0.04;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.008, 8, 40), chrome);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.008, 8, 40), chrome);
     ring.rotation.y = Math.PI / 2;
     ring.position.x = 0.06;
     lamp.add(bowl, glassLamp, ring);
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
       const dot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.02), drl);
-      dot.position.set(0.12, Math.sin(a) * 0.07, Math.cos(a) * 0.07);
+      dot.position.set(0.12, Math.sin(a) * 0.065, Math.cos(a) * 0.065);
       dot.rotation.x = -a;
       lamp.add(dot);
     }
-    lamp.position.set(1.78, 0.69, sz * (W / 2 - 0.17));
-    lamp.rotation.z = -0.5;
+    lamp.position.set(1.8, 0.74, sz * 0.56);
+    lamp.rotation.set(0, sz * -0.12, -0.55);
     g.add(lamp);
   }
   // Bandeau de feux arrière sur toute la largeur.
   const red = new THREE.MeshStandardMaterial({ color: 0x5a0608, emissive: 0xff1a1a, emissiveIntensity: 0.9, roughness: 0.2 });
-  const bar = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.045, W - 0.1, 2, 0.012), red);
-  bar.position.set(-2.03, 0.62, 0);
+  const bar = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.045, W * 0.84, 2, 0.012), red);
+  bar.position.set(-2.06, 0.6, 0);
   g.add(bar);
   for (const sz of [-1, 1]) {
     const tl = new THREE.Mesh(new RoundedBoxGeometry(0.035, 0.07, 0.36, 2, 0.015), red);
-    tl.position.set(-2.03, 0.58, sz * 0.62);
+    tl.position.set(-2.06, 0.56, sz * 0.52);
     g.add(tl);
   }
   // Grille moteur et petit becquet arrière.
   for (let i = 0; i < 7; i++) {
     const slat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.5), black);
-    slat.position.set(-1.72 + i * 0.035, 0.885 + i * 0.002, 0);
+    slat.position.set(-1.7 + i * 0.035, 0.87 + i * 0.002, 0);
     g.add(slat);
   }
   // Bouclier avant : prises d'air noires et plaque vierge ; bas de caisse noirs.
   for (const sz of [-1, 0, 1]) {
     const intake = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.09, sz ? 0.34 : 0.5, 2, 0.02), black);
-    intake.position.set(2.03, 0.28, sz * 0.55);
+    intake.position.set(2.05, 0.28, sz * 0.5);
     g.add(intake);
   }
   const plate = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.1, 0.42), new THREE.MeshStandardMaterial({ color: 0xf2f2ef, roughness: 0.5 }));
-  plate.position.set(2.03, 0.4, 0);
+  plate.position.set(2.055, 0.4, 0);
   const plateR = plate.clone();
-  plateR.position.set(-2.06, 0.42, 0);
+  plateR.position.set(-2.075, 0.4, 0);
   g.add(plate, plateR);
   for (const sz of [-1, 1]) {
     const sill = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.04), black);
@@ -978,7 +995,7 @@ export function sportsCar(env: THREE.Texture | null) {
   for (const sz of [-1, 1]) {
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.12, 20), chrome);
     pipe.rotation.z = Math.PI / 2;
-    pipe.position.set(-2.02, 0.24, sz * 0.09);
+    pipe.position.set(-2.04, 0.24, sz * 0.09);
     g.add(pipe);
   }
   // Habitacle : deux baquets et le volant, visibles à travers les vitres.
@@ -1000,7 +1017,7 @@ export function sportsCar(env: THREE.Texture | null) {
   for (const [x, wide] of [[FX, 0.24], [RX, 0.3]] as const) {
     for (const sz of [-1, 1]) {
       const wg = new THREE.Group();
-      const tyre = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.07, 0.075, 16, 40), tyreMat);
+      const tyre = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.065, 0.065, 16, 48), tyreMat);
       tyre.scale.z = wide / 0.15;
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 32), new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.4, metalness: 0.8 }));
       disc.rotation.x = Math.PI / 2;
@@ -1011,13 +1028,13 @@ export function sportsCar(env: THREE.Texture | null) {
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 20), rimMat);
       hub.rotation.x = Math.PI / 2;
       hub.position.z = sz * 0.06;
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.1, 0.014, 8, 40), rimMat);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(WR - 0.11, 0.014, 8, 48), rimMat);
       lip.position.z = sz * 0.07;
       wg.add(tyre, disc, cal, hub, lip);
       for (let i = 0; i < 5; i++) {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.2, 0.03), rimMat);
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.2, 0.03), rimMat);
         const a = (i / 5) * Math.PI * 2;
-        spoke.position.set(Math.sin(a) * 0.12, Math.cos(a) * 0.12, sz * 0.065);
+        spoke.position.set(Math.sin(a) * 0.13, Math.cos(a) * 0.13, sz * 0.065);
         spoke.rotation.z = -a;
         wg.add(spoke);
       }
@@ -1029,12 +1046,14 @@ export function sportsCar(env: THREE.Texture | null) {
 }
 
 /**
- * Horloge murale façon horloge de revendeur de montres suisses : boîtier et lunette cannelée dorés, cadran vert soleillé,
- * index appliqués dorés, aiguilles « Mercedes », trotteuse qui balaie. Heure réelle de Zurich. Cadran face à +z.
+ * Horloge murale façon montre suisse Day-Date : boîtier et lunette cannelée en acier, cadran blanc, index et aiguilles
+ * noirs (heures « Mercedes »), jour en toutes lettres à 12 h, date à 3 h, trotteuse qui balaie. Heure réelle de Zurich. Cadran face à +z.
  */
 export function wallClock(env: THREE.Texture | null) {
   const g = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.22, metalness: 1, envMap: env, envMapIntensity: 1.3 });
+  // Acier poli (boîtier, lunette cannelée) ; index et aiguilles noirs sur cadran blanc.
+  const gold = new THREE.MeshStandardMaterial({ color: 0xe6e8eb, roughness: 0.16, metalness: 1, envMap: env, envMapIntensity: 1.3 });
+  const ink = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.3, metalness: 0.4, envMap: env, envMapIntensity: 0.6 });
   const R = 0.42;
   const caseM = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.06, R + 0.07, 0.1, 64), gold);
   caseM.rotation.x = Math.PI / 2;
@@ -1051,13 +1070,9 @@ export function wallClock(env: THREE.Texture | null) {
   const c = document.createElement("canvas");
   c.width = c.height = 512;
   const x = c.getContext("2d")!;
-  const grad = x.createRadialGradient(256, 230, 20, 256, 256, 256);
-  grad.addColorStop(0, "#1f7a4d");
-  grad.addColorStop(0.7, "#0f5634");
-  grad.addColorStop(1, "#073d24");
-  x.fillStyle = grad;
+  x.fillStyle = "#f7f7f4";
   x.fillRect(0, 0, 512, 512);
-  x.globalAlpha = 0.06;
+  x.globalAlpha = 0.025;
   for (let i = 0; i < 180; i++) {
     x.strokeStyle = i % 2 ? "#ffffff" : "#000000";
     x.beginPath();
@@ -1068,7 +1083,7 @@ export function wallClock(env: THREE.Texture | null) {
   }
   x.globalAlpha = 1;
   // Minuterie fine.
-  x.strokeStyle = "rgba(240,220,160,0.75)";
+  x.strokeStyle = "#1a1b1d";
   for (let i = 0; i < 60; i++) {
     const a = (i / 60) * Math.PI * 2;
     x.lineWidth = 2;
@@ -1079,43 +1094,81 @@ export function wallClock(env: THREE.Texture | null) {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const dial = new THREE.Mesh(new THREE.CircleGeometry(R, 64), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.3 }));
+  const dial = new THREE.Mesh(new THREE.CircleGeometry(R, 64), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 }));
   dial.position.z = 0.052;
   g.add(dial);
-  // Index appliqués : triangle à 12 h, bâtons à 3, 6, 9 h, points ailleurs (cerclés d'or, centre lumineux).
-  const lume = new THREE.MeshStandardMaterial({ color: 0xf4f1e6, roughness: 0.4, emissive: 0x9fffc0, emissiveIntensity: 0.05 });
+  // Index appliqués : bâtons noirs ; guichet du jour en toutes lettres à 12 h, de la date à 3 h (Day-Date).
   for (let h = 0; h < 12; h++) {
+    if (h === 3 || h === 0) continue;
     const a = (h / 12) * Math.PI * 2;
     const r = R * 0.8;
-    let mark: THREE.Mesh;
-    if (h === 0) {
-      mark = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.014, 3), gold);
-      mark.rotation.set(Math.PI / 2, 0, 0);
-      mark.rotateY(Math.PI / 2);
-    } else if (h % 3 === 0) {
-      mark = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.08, 0.014, 2, 0.006), gold);
+    for (const off of h === 0 ? [-0.022, 0.022] : [0]) {
+      const mark = new THREE.Mesh(new RoundedBoxGeometry(0.028, 0.085, 0.014, 2, 0.006), ink);
+      mark.position.set(Math.sin(a) * r + Math.cos(a) * off, Math.cos(a) * r - Math.sin(a) * off, 0.06);
       mark.rotation.z = -a;
-    } else {
-      mark = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.014, 24), gold);
-      mark.rotation.x = Math.PI / 2;
-      const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.016, 20), lume);
-      dot.rotation.x = Math.PI / 2;
-      dot.position.set(Math.sin(a) * r, Math.cos(a) * r, 0.062);
-      g.add(dot);
+      g.add(mark);
     }
-    mark.position.set(Math.sin(a) * r, Math.cos(a) * r, 0.06);
-    g.add(mark);
   }
+  const dateC = document.createElement("canvas");
+  dateC.width = 96;
+  dateC.height = 72;
+  const dx = dateC.getContext("2d")!;
+  const dateTex = new THREE.CanvasTexture(dateC);
+  dateTex.colorSpace = THREE.SRGBColorSpace;
+  let shownDay = "";
+  const paintDate = (day: string) => {
+    if (day === shownDay) return;
+    shownDay = day;
+    dx.fillStyle = "#ffffff";
+    dx.fillRect(0, 0, 96, 72);
+    dx.fillStyle = "#111214";
+    dx.font = "700 54px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif";
+    dx.textAlign = "center";
+    dx.textBaseline = "middle";
+    dx.fillText(day, 48, 39);
+    dateTex.needsUpdate = true;
+  };
+  const dateFrame = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.085, 0.012, 2, 0.006), gold);
+  dateFrame.position.set(R * 0.72, 0, 0.058);
+  const dateWin = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.068), new THREE.MeshBasicMaterial({ map: dateTex, toneMapped: false }));
+  dateWin.position.set(R * 0.72, 0, 0.0655);
+  g.add(dateFrame, dateWin);
+  const dayC = document.createElement("canvas");
+  dayC.width = 384;
+  dayC.height = 96;
+  const dy = dayC.getContext("2d")!;
+  const dayTex = new THREE.CanvasTexture(dayC);
+  dayTex.colorSpace = THREE.SRGBColorSpace;
+  let shownWeekday = "";
+  const paintDay = (weekday: string) => {
+    if (weekday === shownWeekday) return;
+    shownWeekday = weekday;
+    dy.fillStyle = "#ffffff";
+    dy.fillRect(0, 0, 384, 96);
+    dy.fillStyle = "#111214";
+    dy.font = "700 58px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif";
+    dy.textAlign = "center";
+    dy.textBaseline = "middle";
+    const w = dy.measureText(weekday).width;
+    if (w > 360) dy.font = `700 ${Math.floor((58 * 360) / w)}px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif`;
+    dy.fillText(weekday, 192, 52);
+    dayTex.needsUpdate = true;
+  };
+  const dayFrame = new THREE.Mesh(new RoundedBoxGeometry(0.29, 0.085, 0.012, 2, 0.02), gold);
+  dayFrame.position.set(0, R * 0.68, 0.058);
+  const dayWin = new THREE.Mesh(new THREE.PlaneGeometry(0.27, 0.068), new THREE.MeshBasicMaterial({ map: dayTex, toneMapped: false }));
+  dayWin.position.set(0, R * 0.68, 0.0655);
+  g.add(dayFrame, dayWin);
   // Aiguilles (pivot au centre, pointent vers le haut à 0).
   const hand = (len: number, w: number, z: number, mercedes = false) => {
     const h = new THREE.Group();
-    const shaft = new THREE.Mesh(new RoundedBoxGeometry(w, len, 0.008, 2, Math.min(w / 2.2, 0.006)), gold);
+    const shaft = new THREE.Mesh(new RoundedBoxGeometry(w, len, 0.008, 2, Math.min(w / 2.2, 0.006)), ink);
     shaft.position.y = len / 2 - 0.02;
     h.add(shaft);
     if (mercedes) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.007, 8, 32), gold);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.007, 8, 32), ink);
       ring.position.y = len * 0.7;
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.033, 24), lume);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.033, 24), new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.4 }));
       disc.position.set(0, len * 0.7, 0.001);
       h.add(ring, disc);
     }
@@ -1126,10 +1179,10 @@ export function wallClock(env: THREE.Texture | null) {
   const hourH = hand(R * 0.55, 0.026, 0.075, true);
   const minH = hand(R * 0.82, 0.02, 0.085);
   const secH = hand(R * 0.9, 0.008, 0.095);
-  const lolli = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.005, 8, 24), gold);
+  const lolli = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.005, 8, 24), ink);
   lolli.position.y = R * 0.62;
   secH.add(lolli);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 20), gold);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 20), ink);
   cap.rotation.x = Math.PI / 2;
   cap.position.z = 0.1;
   g.add(cap);
@@ -1146,11 +1199,13 @@ export function wallClock(env: THREE.Texture | null) {
     if (sec !== lastSec) {
       lastSec = sec;
       const parts = Object.fromEntries(
-        new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+        new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
           .formatToParts(new Date(now))
           .map((p) => [p.type, p.value]),
       );
       base = { h: Number(parts.hour) % 12, m: Number(parts.minute), s: Number(parts.second) };
+      paintDate(parts.day);
+      paintDay(new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: "long" }).format(new Date(now)).toUpperCase());
     }
     const s = base.s + (now % 1000) / 1000;
     const m = base.m + s / 60;
@@ -1161,6 +1216,80 @@ export function wallClock(env: THREE.Texture | null) {
   };
   update();
   return { group: g, update };
+}
+
+/** Une ligne du tableau « À venir » (heure réellement programmée). */
+export type UpcomingRow = { at: string; who: string; color: string; text: string };
+
+/** Écran mural « À venir » : les prochaines tâches, l'heure à gauche, les plus proches en compte à rebours. */
+function upcomingTexture(rows: UpcomingRow[], accent: string) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 576;
+  const x = c.getContext("2d")!;
+  const g = x.createLinearGradient(0, 0, 1024, 576);
+  g.addColorStop(0, "#111417");
+  g.addColorStop(1, "#07090a");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 1024, 576);
+  const font = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif";
+  x.fillStyle = accent;
+  x.beginPath();
+  x.arc(58, 62, 9, 0, Math.PI * 2);
+  x.fill();
+  x.fillStyle = "#c9ced3";
+  x.font = `700 30px ${font}`;
+  x.fillText("À VENIR", 80, 73);
+  const now = Date.now();
+  const day = (d: number | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(d);
+  const today = day(now);
+  if (!rows.length) {
+    x.fillStyle = "#8b9196";
+    x.font = `500 28px ${font}`;
+    x.fillText("Rien de programmé pour l'instant.", 48, 160);
+  }
+  rows.slice(0, 6).forEach((r, i) => {
+    const y = 112 + i * 76;
+    x.fillStyle = i === 0 ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.04)";
+    x.beginPath();
+    x.roundRect(36, y, 952, 64, 14);
+    x.fill();
+    const d = new Date(r.at);
+    const time = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: day(d) === today ? undefined : "short", hour: "2-digit", minute: "2-digit" }).format(d);
+    x.fillStyle = "#ffffff";
+    x.font = `700 28px ${font}`;
+    x.fillText(time, 56, y + 42);
+    x.fillStyle = r.color;
+    x.beginPath();
+    x.arc(232, y + 32, 8, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = "#ffffff";
+    x.font = `600 26px ${font}`;
+    x.fillText(r.who, 252, y + 41);
+    const nameW = x.measureText(r.who).width;
+    const left = d.getTime() - now;
+    let right = 968;
+    if (left < 3600_000) {
+      const mins = Math.max(0, Math.round(left / 60_000));
+      const label = left <= 0 ? "maintenant" : mins < 1 ? "dans < 1 min" : `dans ${mins} min`;
+      x.font = `600 24px ${font}`;
+      const w = x.measureText(label).width;
+      x.fillStyle = i === 0 ? accent : "#8b9196";
+      x.fillText(label, right - w, y + 41);
+      right -= w + 24;
+    }
+    x.fillStyle = "#9aa0a6";
+    x.font = `500 24px ${font}`;
+    let text = r.text;
+    const maxW = right - (268 + nameW);
+    while (text.length > 4 && x.measureText(text).width > maxW) text = text.slice(0, -2);
+    if (text !== r.text) text = text.trimEnd() + "…";
+    x.fillText(text, 268 + nameW, y + 41);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
 }
 
 function plant(x: number, z: number, scale = 1) {
@@ -1654,6 +1783,8 @@ export type OfficeEngine = {
   recenter: (roomy: boolean) => void;
   setScreen: (data: ScreenData) => void;
   setBoards: (boards: BoardData[]) => void;
+  /** Tableau « À venir » accroché au mur de droite. */
+  setUpcoming: (rows: UpcomingRow[]) => void;
   /** Zoom sur un tableau (null = vue d'ensemble). */
   focus: (id: string | null) => void;
   setDark: (dark: boolean) => void;
@@ -1667,7 +1798,7 @@ export type OfficeEngine = {
 
 export function createOffice(
   container: HTMLElement,
-  init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean; boards: BoardData[]; brand: Brand; /** « ceo » : vue rapprochée du bureau du CEO, sans contrôle (aperçu). */ view?: "full" | "ceo" },
+  init: { agents: EngineAgent[]; screen: ScreenData; dark: boolean; boards: BoardData[]; brand: Brand; upcoming?: UpcomingRow[]; /** « ceo » : vue rapprochée du bureau du CEO, sans contrôle (aperçu). */ view?: "full" | "ceo" },
 ): OfficeEngine {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let dark = init.dark;
@@ -2139,8 +2270,30 @@ export function createOffice(
     if ((o as THREE.Mesh).isMesh && o.parent === world && Math.abs(o.position.z + 7.15) < 0.01 && Math.abs(o.position.y - 1.2) < 0.01) backHung.push(o);
   });
   // L'horloge du patron, sur le mur de droite entre le café et la télé, à l'heure de Zurich.
+  // Tableau « À venir » sur le mur de droite, entre le café et la télé (cliquable : zoom).
+  let upcomingRows = init.upcoming ?? [];
+  const upTex = upcomingTexture(upcomingRows, accent);
+  const upMat = new THREE.MeshBasicMaterial({ map: upTex, toneMapped: false });
+  const upW = 2.3;
+  const upBoard = new THREE.Mesh(new THREE.PlaneGeometry(upW, (upW * 9) / 16), upMat);
+  upBoard.position.set(9.94, 2.0, -0.65);
+  upBoard.rotation.y = -Math.PI / 2;
+  upBoard.userData.board = "avenir";
+  const upFrame = box(0.08, (upW * 9) / 16 + 0.16, upW + 0.16, 0x111214, 0.04, 0.3);
+  upFrame.position.set(9.99, 2.0, -0.65);
+  world.add(upFrame, upBoard);
+  boards.set("avenir", { mesh: upBoard, mat: upMat, tex: upTex, normal: new THREE.Vector3(-1, 0, 0) });
+  const paintUpcoming = () => {
+    const b = boards.get("avenir")!;
+    b.tex.dispose();
+    b.tex = upcomingTexture(upcomingRows, accent);
+    b.mat.map = b.tex;
+    b.mat.needsUpdate = true;
+  };
+  // Les comptes à rebours avancent : on redessine toutes les 30 s.
+  const upTimer = window.setInterval(paintUpcoming, 30_000);
   const clock = wallClock(envTex);
-  clock.group.position.set(9.94, 2.45, -0.95);
+  clock.group.position.set(9.94, 2.55, -3.45);
   clock.group.rotation.y = -Math.PI / 2;
   world.add(clock.group);
   // Le coupé, garé en vitrine devant l'entrée (à gauche de l'allée, hors du passage des piétons).
@@ -2156,7 +2309,7 @@ export function createOffice(
   const cutaways = [
     { walls: [wallBackL, wallBackR], hung: backHung, outside: (c: THREE.Vector3) => c.z < -7.4, k: 1 },
     { walls: [wallLeft], hung: [bezel, bigScreen], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
-    { walls: [wallRight], hung: [tvFrame, tvScreen, clock.group], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
+    { walls: [wallRight], hung: [tvFrame, tvScreen, clock.group, upBoard, upFrame], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
     { walls: [wallFront], hung: [], outside: (c: THREE.Vector3) => c.z > 5.1, k: 1 },
   ];
   const updateCutaways = () => {
@@ -3251,6 +3404,10 @@ export function createOffice(
         b.mat.needsUpdate = true;
       }
     },
+    setUpcoming: (rows) => {
+      upcomingRows = rows;
+      paintUpcoming();
+    },
     focus,
     setDark: (d) => {
       dark = d;
@@ -3297,6 +3454,7 @@ export function createOffice(
       brandTex.dispose();
       for (const b of boards.values()) b.tex.dispose();
       envTex.dispose();
+      window.clearInterval(upTimer);
       renderer.dispose();
       renderer.domElement.remove();
     },

@@ -3,13 +3,12 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Loader2, Locate, Maximize2, Minimize2, Minus, Plus, Settings2, X } from "lucide-react";
-import { countdown, useNow } from "@/components/countdown";
 import { AgentScreen } from "./screens";
 import { backAt, onDuty, presenceOf, sciaLesson, zurichClock, type Schedule } from "@/lib/schedule";
 import { cn } from "@/components/ui/cn";
 import type { Agent, AgentStatus, OfficeState } from "@/lib/office";
 import { prospectionBoard } from "./boards";
-import type { BoardData, Brand, LabelPos, OfficeEngine, Pick, ScreenData } from "./engine";
+import type { BoardData, Brand, LabelPos, OfficeEngine, Pick, ScreenData, UpcomingRow } from "./engine";
 
 const STATUS: Record<AgentStatus, { label: string; color: string }> = {
   working: { label: "Au travail", color: "var(--green)" },
@@ -38,6 +37,15 @@ function deliveryFor(agent: string, text: string): string | null {
   if (agent === "commercial") return /à valider|devenu client/i.test(text) ? "ceo" : null;
   if (agent === "courrier") return "ceo";
   return null;
+}
+
+/** Lignes du tableau « À venir » accroché au mur : nom et couleur de celui qui s'en charge. */
+function upcomingRows(state: OfficeState): UpcomingRow[] {
+  const byId = new Map(state.agents.map((a) => [a.id as string, a]));
+  return (state.upcoming ?? []).map((u) => {
+    const a = byId.get(u.agent);
+    return { at: u.at, who: a?.name ?? "Florian", color: a?.color ?? "#d8dde2", text: u.text };
+  });
 }
 
 /** Ce qui se passe dans le bureau, en quelques mots (au travail, pause de midi, bureau fermé). */
@@ -198,6 +206,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
             dark: isDark(),
             boards,
             brand,
+            upcoming: upcomingRows(initial),
           });
         } catch {
           setFailed(true);
@@ -253,6 +262,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         eng?.setAgents(sceneAgents(next.agents));
         eng?.setScreen(screenData(money, next));
         eng?.setBoards([prospectionBoard(next.stats)]);
+        eng?.setUpcoming(upcomingRows(next));
         for (const a of next.agents) {
           const before = previous.current.get(a.id);
           if (a.lastAt && a.lastAt !== before && a.status !== "off") {
@@ -394,12 +404,6 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
           />
         ) : null}
 
-        {state.upcoming?.length && !focused ? (
-          <div className="absolute right-[max(0.75rem,calc(env(safe-area-inset-right)+0.5rem))] top-[max(3.25rem,calc(env(safe-area-inset-top)+3rem))] z-20 hidden max-h-[calc(100%-7rem)] w-[270px] overflow-y-auto rounded-[16px] bg-surface/92 p-3 shadow-[0_8px_28px_rgb(0_0_0/0.18)] backdrop-blur sm:block">
-            <Upcoming items={state.upcoming} agents={byId} />
-          </div>
-        ) : null}
-
         {/* Étiquettes et bulles au-dessus des têtes */}
         {labels.map((l) => {
           if (!l.visible || focused) return null;
@@ -477,12 +481,6 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
         ) : null}
       </div>
 
-      {state.upcoming?.length ? (
-        <div className="border-t border-border px-4 py-3 sm:hidden">
-          <Upcoming items={state.upcoming} agents={byId} />
-        </div>
-      ) : null}
-
       {state.events.length ? (
         <ul className="scrollbar-none flex gap-2 overflow-x-auto border-t border-border px-4 py-3 sm:px-5">
           {state.events.slice(0, 10).map((e, i) => {
@@ -556,36 +554,3 @@ export function OfficePreview({ href, initial, money, boards, brand }: { href: s
   );
 }
 
-/** Tableau « À venir » : les prochaines tâches programmées (heures réelles, la plus proche en compte à rebours). */
-function Upcoming({ items, agents }: { items: NonNullable<OfficeState["upcoming"]>; agents: Map<Agent["id"], Agent> }) {
-  const now = useNow();
-  const fmt = (iso: string) => {
-    const d = new Date(iso);
-    const sameDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(d) === new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(now);
-    return new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: sameDay ? undefined : "short", hour: "2-digit", minute: "2-digit" }).format(d);
-  };
-  return (
-    <div className="text-[12px]">
-      <p className="mb-2 px-0.5 text-[13px] font-semibold">À venir</p>
-      <ul className="flex flex-col gap-1.5">
-        {items.map((it, i) => {
-          const a = it.agent === "florian" ? null : agents.get(it.agent);
-          const left = new Date(it.at).getTime() - now;
-          return (
-            <li key={`${it.at}-${i}`} className="flex gap-2.5 rounded-[10px] bg-fill px-2.5 py-2">
-              <span className="tabular w-11 shrink-0 font-semibold">{fmt(it.at)}</span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <span className="size-1.5 shrink-0 rounded-full" style={{ background: a?.color ?? "var(--ink)" }} />
-                  {a?.name ?? "Florian"}
-                  {i === 0 || left < 3600_000 ? <span className="tabular ml-auto text-[11px] font-normal text-muted">{left > 0 ? `dans ${countdown(left)}` : "maintenant"}</span> : null}
-                </span>
-                <span className="line-clamp-2 text-muted">{it.text}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
