@@ -885,8 +885,9 @@ function desk(p: ReturnType<typeof palette>, wide = false) {
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.32), screenMat);
   screen.position.set(0, 1.08, -0.205);
   screen.rotation.y = Math.PI;
-  const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.32), screenMat);
-  glow.position.set(0, 1.08, -0.155);
+  // Dos du moniteur : plastique mat, avec un petit logo discret (pas d'image : l'écran regarde la personne).
+  const back = box(0.5, 0.28, 0.02, 0x2a2c30, 0.01, 0.5);
+  back.position.set(0, 1.08, -0.15);
   const stand = box(0.05, 0.2, 0.05, 0x1b1d20);
   stand.position.set(0, 0.86, -0.18);
   const keyboard = box(0.42, 0.02, 0.14, 0xdedad4, 0.01);
@@ -896,8 +897,8 @@ function desk(p: ReturnType<typeof palette>, wide = false) {
   const papers = box(0.24, 0.015, 0.32, 0xfafafa, 0.005);
   papers.position.set(-w / 2 + 0.3, 0.79, 0.12);
   papers.rotation.y = 0.2;
-  g.add(frame, screen, glow, stand, keyboard, mug, papers);
-  return { group: g, screen: screenMat, pick: [frame, screen, glow, keyboard] };
+  g.add(frame, screen, back, stand, keyboard, mug, papers);
+  return { group: g, screen: screenMat, pick: [frame, screen, back, keyboard] };
 }
 
 function bigScreenTexture(data: ScreenData, dark: boolean) {
@@ -1100,6 +1101,154 @@ function screenWallpaper(brand: Brand, wordmark: HTMLImageElement | null) {
   return tex;
 }
 
+/**
+ * Aperçu flou de ce que la personne a vraiment à l'écran (même mise en page que la fenêtre qui s'ouvre au clic) :
+ * on n'y lit rien, mais on reconnaît l'application. Image fixe : aucune donnée n'est chargée pour ça.
+ */
+type AppKind = "maps" | "reader" | "outbox" | "inbox" | "planner" | "chat" | "ceo" | "image";
+const APP_OF: Record<string, AppKind> = {
+  chercheur: "maps",
+  analyste: "reader",
+  commercial: "outbox",
+  fiduciaire: "outbox",
+  courrier: "inbox",
+  community: "planner",
+  conseil_web: "chat",
+  conseil_business: "image",
+  ceo: "ceo",
+};
+function appPreview(kind: AppKind, accent: string, img: HTMLImageElement | null = null) {
+  const W = 384;
+  const H = 216;
+  const src = document.createElement("canvas");
+  src.width = W;
+  src.height = H;
+  const x = src.getContext("2d")!;
+  const rect = (fill: string, rx: number, ry: number, rw: number, rh: number) => {
+    x.fillStyle = fill;
+    x.fillRect(rx, ry, rw, rh);
+  };
+  const lines = (lx: number, ly: number, n: number, w: number, gap = 9, fill = "#c9ccd1") => {
+    for (let i = 0; i < n; i++) rect(fill, lx, ly + i * gap, w * (0.55 + ((i * 37) % 45) / 100), 4);
+  };
+  if (kind === "image" && img) {
+    // Photo plein écran (la partie d'Enzo, ou SCIA quand Florian est à sa place).
+    const k = Math.max(W / img.width, H / img.height);
+    x.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
+  } else {
+    rect("#f6f6f4", 0, 0, W, H);
+    // Barre de l'outil interne + filet aux couleurs de l'entreprise, comme dans la fenêtre.
+    rect("#15161a", 0, 0, W, 18);
+    rect(accent, 0, 18, W, 3);
+    rect("#ffffff", 8, 6, 34, 6);
+    rect("rgba(255,255,255,0.45)", 50, 6, 46, 6);
+    const top = 21;
+    if (kind === "maps") {
+      rect("#ffffff", 0, top, 120, H - top);
+      for (let i = 0; i < 6; i++) {
+        rect("#e4e6e9", 8, top + 10 + i * 30, 104, 24);
+        rect(i === 1 ? accent : "#9aa0a6", 14, top + 16 + i * 30, 50, 4);
+        rect("#c9ccd1", 14, top + 25 + i * 30, 80, 3);
+      }
+      rect("#e7ecdf", 120, top, W - 120, H - top);
+      x.strokeStyle = "#ffffff";
+      x.lineWidth = 6;
+      for (const [a, b, c, d] of [[120, 80, 384, 140], [200, 21, 250, 216], [300, 21, 330, 216], [120, 170, 384, 120]]) {
+        x.beginPath();
+        x.moveTo(a, b);
+        x.lineTo(c, d);
+        x.stroke();
+      }
+      rect("#cfe0f0", 330, 150, 54, 66);
+      for (const [px, py] of [[180, 70], [240, 110], [280, 60], [210, 160], [330, 100], [260, 180]]) {
+        x.fillStyle = "#d9433a";
+        x.beginPath();
+        x.arc(px, py, 6, 0, Math.PI * 2);
+        x.fill();
+      }
+    } else if (kind === "reader") {
+      rect("#e4e6e9", 0, top, W, H - top);
+      rect("#ffffff", 40, top + 10, 220, H - top - 10);
+      rect("#2a2c30", 40, top + 10, 220, 34);
+      rect("#d8dadd", 52, top + 54, 196, 46);
+      lines(52, top + 112, 9, 190);
+      rect("#ffffff", 272, top + 10, 102, H - top - 20);
+      rect(accent, 280, top + 20, 50, 5);
+      lines(280, top + 34, 10, 86, 10);
+    } else if (kind === "outbox" || kind === "inbox") {
+      rect("#ffffff", 0, top, 150, H - top);
+      for (let i = 0; i < 7; i++) {
+        const y = top + 6 + i * 27;
+        if (i === 0) rect("#eef0f3", 0, y - 3, 150, 26);
+        if (kind === "inbox" && i % 3 === 0) {
+          x.fillStyle = accent;
+          x.beginPath();
+          x.arc(10, y + 6, 3, 0, Math.PI * 2);
+          x.fill();
+        }
+        rect("#3a3d42", 18, y + 3, 70, 4);
+        rect("#c9ccd1", 18, y + 12, 112, 3);
+      }
+      rect("#e4e6e9", 150, top, 1, H - top);
+      rect("#2a2c30", 166, top + 14, 160, 7);
+      rect("#9aa0a6", 166, top + 28, 90, 4);
+      lines(166, top + 48, 11, 190, 11);
+      if (kind === "outbox") rect(accent, 300, H - 26, 70, 16);
+    } else if (kind === "planner") {
+      rect("#ffffff", 8, top + 8, W - 16, H - top - 16);
+      for (let c = 0; c < 7; c++) {
+        rect("#9aa0a6", 16 + c * 52, top + 14, 22, 4);
+        for (let r = 0; r < 4; r++) {
+          rect("#eef0f3", 14 + c * 52, top + 26 + r * 40, 48, 36);
+          if ((c * 3 + r * 5) % 4 === 0) rect(["#d9669b", "#5b8def", accent, "#3fb59a"][(c + r) % 4], 16 + c * 52, top + 30 + r * 40, 44, 10);
+        }
+      }
+    } else if (kind === "chat") {
+      rect("#ffffff", 0, top, 110, H - top);
+      for (let i = 0; i < 6; i++) {
+        x.fillStyle = "#c9ccd1";
+        x.beginPath();
+        x.arc(18, top + 18 + i * 30, 9, 0, Math.PI * 2);
+        x.fill();
+        rect("#3a3d42", 32, top + 13 + i * 30, 50, 4);
+        rect("#c9ccd1", 32, top + 21 + i * 30, 66, 3);
+      }
+      for (let i = 0; i < 6; i++) {
+        const me = i % 2 === 1;
+        const w = 70 + ((i * 53) % 90);
+        x.fillStyle = me ? "#2f7cf6" : "#e4e6e9";
+        x.beginPath();
+        x.roundRect(me ? W - 12 - w : 122, top + 10 + i * 30, w, 20, 9);
+        x.fill();
+      }
+    } else if (kind === "ceo") {
+      for (let i = 0; i < 4; i++) {
+        rect("#ffffff", 10 + i * 93, top + 10, 85, 46);
+        rect("#9aa0a6", 18 + i * 93, top + 18, 40, 4);
+        rect("#1b1d20", 18 + i * 93, top + 30, 52, 12);
+      }
+      rect("#ffffff", 10, top + 64, 240, H - top - 74);
+      x.strokeStyle = accent;
+      x.lineWidth = 3;
+      x.beginPath();
+      for (let i = 0; i <= 20; i++) x.lineTo(20 + i * 11, top + 170 - i * 4 - Math.sin(i * 1.3) * 10);
+      x.stroke();
+      rect("#ffffff", 258, top + 64, 116, H - top - 74);
+      lines(266, top + 74, 10, 98, 11);
+    }
+  }
+  // Flou : à cette distance on devine l'application, on ne lit rien.
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const out = c.getContext("2d")!;
+  out.filter = "blur(2px)";
+  out.drawImage(src, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function brandTexture(brand: Brand, logo: HTMLImageElement | null, wordmark: HTMLImageElement | null = null) {
   const c = document.createElement("canvas");
   c.width = 1024;
@@ -1194,10 +1343,9 @@ export function createOffice(
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
   controls.minDistance = 6;
   controls.maxDistance = 24;
-  controls.minPolarAngle = 0.45;
-  controls.maxPolarAngle = 1.12;
-  controls.minAzimuthAngle = -0.9;
-  controls.maxAzimuthAngle = 0.9;
+  // Tour complet du bureau : les murs côté caméra s'abaissent pour qu'on voie toujours dedans.
+  controls.minPolarAngle = 0.3;
+  controls.maxPolarAngle = 1.25;
   controls.autoRotate = !reduced;
   controls.autoRotateSpeed = 0.18;
   controls.enableZoom = false;
@@ -1420,14 +1568,41 @@ export function createOffice(
   scene.add(brandGlow);
   // Fond d'écran des ordinateurs aux couleurs de l'entreprise (logo ajouté dès qu'il est chargé).
   let wallTex = screenWallpaper(init.brand, null);
-  const applyWall = () => {
-    for (const m of deskScreens.values()) {
-      m.color.setHex(0x000000);
-      m.map = wallTex;
-      m.emissiveMap = wallTex;
-      m.needsUpdate = true;
+  // Chaque poste a son application (aperçu flou) ; en pause de midi, l'écran de veille ; éteint sinon.
+  const accentColor = init.brand.color || "#e8542a";
+  const appTex = new Map<string, THREE.CanvasTexture>();
+  const photo: { game: HTMLImageElement | null; scia: HTMLImageElement | null } = { game: null, scia: null };
+  const screenLook = new Map<string, "app" | "wall">();
+  const paintScreen = (id: string) => {
+    const m = deskScreens.get(id);
+    if (!m) return;
+    let tex: THREE.Texture = wallTex;
+    if (screenLook.get(id) !== "wall") {
+      const lesson = id === "conseil_business" && sciaLesson();
+      const key = lesson ? "scia" : id;
+      if (!appTex.has(key)) appTex.set(key, appPreview(APP_OF[id] ?? "reader", accentColor, lesson ? photo.scia : id === "conseil_business" ? photo.game : null));
+      tex = appTex.get(key)!;
     }
+    m.color.setHex(0x000000);
+    if (m.emissiveMap === tex) return;
+    m.map = tex;
+    m.emissiveMap = tex;
+    m.needsUpdate = true;
   };
+  const applyWall = () => {
+    for (const id of deskScreens.keys()) paintScreen(id);
+  };
+  for (const [key, url] of [["game", "/office/enzo-game.jpg"], ["scia", "/office/florian-scia.jpg"]] as const) {
+    const img = new Image();
+    img.onload = () => {
+      photo[key] = img;
+      const texKey = key === "scia" ? "scia" : "conseil_business";
+      appTex.get(texKey)?.dispose();
+      appTex.delete(texKey);
+      paintScreen("conseil_business");
+    };
+    img.src = url;
+  }
   if (init.brand.wordmarkUrl) {
     const img = new Image();
     img.onload = () => {
@@ -1473,7 +1648,7 @@ export function createOffice(
   world.add(ceoDesk.group);
   // Son poste aussi est aux couleurs de l'entreprise ; un clic ouvre le fil des infos qu'on lui apporte.
   ceoDesk.screen.emissive.setHex(0xffffff);
-  ceoDesk.screen.emissiveIntensity = 0.9;
+  ceoDesk.screen.emissiveIntensity = 1;
   const ceoChair = chair(0x1b1b1d);
   ceoChair.position.set(CEO.seat.x, 0, CEO.seat.z - 0.1);
   world.add(ceoChair);
@@ -1586,6 +1761,36 @@ export function createOffice(
   tvScreen.position.set(9.915, 1.55, LOUNGE.z);
   tvScreen.rotation.y = -Math.PI / 2;
   world.add(tvStand, tvFrame, tvScreen);
+  // Maison de poupée : vu de l'extérieur d'un côté, ce mur descend à hauteur de plinthe et ce qui y est accroché disparaît.
+  const backHung: THREE.Object3D[] = [lintel, head, sign, slats, brandSign];
+  for (const b of ["prospection", "reseaux", "web"]) {
+    const mesh = boards.get(b)?.mesh;
+    if (mesh) backHung.push(mesh);
+  }
+  world.traverse((o) => {
+    // Cadres des tableaux du mur du fond (posés juste devant le mur).
+    if ((o as THREE.Mesh).isMesh && o.parent === world && Math.abs(o.position.z + 7.01) < 0.02 && o.position.y > 1.5) backHung.push(o);
+    // Montants de la porte d'entrée.
+    if ((o as THREE.Mesh).isMesh && o.parent === world && Math.abs(o.position.z + 7.15) < 0.01 && Math.abs(o.position.y - 1.2) < 0.01) backHung.push(o);
+  });
+  const cutaways = [
+    { walls: [wallBackL, wallBackR], hung: backHung, outside: (c: THREE.Vector3) => c.z < -7.4, k: 1 },
+    { walls: [wallLeft], hung: [bezel, bigScreen], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
+    { walls: [wallRight], hung: [tvFrame, tvScreen], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
+  ];
+  const updateCutaways = () => {
+    for (const cut of cutaways) {
+      const want = cut.outside(camera.position) ? 0.08 : 1;
+      if (Math.abs(cut.k - want) < 0.002) continue;
+      cut.k += (want - cut.k) * 0.18;
+      if (Math.abs(cut.k - want) < 0.01) cut.k = want;
+      for (const w of cut.walls) {
+        w.scale.y = cut.k;
+        w.position.y = 1.8 * cut.k;
+      }
+      for (const o of cut.hung) o.visible = cut.k > 0.95;
+    }
+  };
   const postChair = chair(p.chair);
   postChair.position.set(FLORIAN_POST.x, 0, FLORIAN_POST.z - 0.1);
   world.add(postChair);
@@ -1806,8 +2011,12 @@ export function createOffice(
         const on = presence === "present" && (a.status === "working" || a.status === "alert");
         // Absent : écran en veille (noir). À table : écran de veille sombre.
         // Fond d'écran de l'entreprise : lumineux quand il travaille, tamisé sinon, éteint quand il n'est pas là.
-        scr.emissive.setHex(presence === "away" || a.status === "off" ? 0x000000 : a.status === "alert" ? 0xff8080 : 0xffffff);
-        scr.emissiveIntensity = presence === "lunch" ? (a.id === "conseil_business" && sciaLesson() ? 1.15 : 0.18) : on ? 1.15 : 0.55;
+        // Au travail : son application. À table : écran de veille (logo). Pas là : éteint, noir.
+        const lesson = a.id === "conseil_business" && sciaLesson();
+        screenLook.set(a.id, presence === "lunch" && !lesson ? "wall" : "app");
+        paintScreen(a.id);
+        scr.emissive.setHex(presence === "away" || a.status === "off" ? 0x000000 : a.status === "alert" ? 0xffb0b0 : 0xffffff);
+        scr.emissiveIntensity = lesson ? 1 : presence === "lunch" ? 0.35 : on ? 1 : 0.8;
       }
     });
   }
@@ -2012,6 +2221,9 @@ export function createOffice(
   ];
   const BARK = ["Au travail !", "On se réveille !", "Moins de café, plus de résultats.", "Je ne te paie pas pour rêver."];
   const OK = ["Hm. Continue.", "Bien.", "Je t'ai à l'œil."];
+  const QUIPS = ["Je suis cookie cook.", "Personnage principal."];
+  let quip = 0;
+  let nextQuip = 0;
   let florianBusy = false;
   let florianStarted = false;
   let nextTour = 0;
@@ -2026,14 +2238,19 @@ export function createOffice(
   function tyrant(now: number) {
     const team = [...people.values()].filter((x) => x.id !== "ceo" && x.id !== "florian");
     const open = team.some((x) => x.root.visible);
-    if (!florianStarted) {
+    if (!florianStarted && team.length) {
       florianStarted = true;
       if (open) {
+        // Page ouverte pendant sa révision de midi : il est déjà assis au poste d'Enzo, il ne traverse pas la salle.
+        const lesson = sciaLesson();
         florian.root.visible = true;
-        florian.pos = { ...FLORIAN_POST };
-        florian.yaw = 0;
+        florian.studying = lesson;
+        florian.status = lesson ? "working" : "idle";
+        florian.pos = lesson ? seatOf("conseil_business") : { ...FLORIAN_POST };
+        florian.yaw = lesson ? deskYaw("conseil_business") : 0;
         florian.mode = "sit";
         nextTour = now + 20 + Math.random() * 40;
+        nextQuip = now + 6;
       }
     }
     if (reduced) return;
@@ -2069,11 +2286,24 @@ export function createOffice(
       tourLeft = 0;
       nextTour = now + 70 + Math.random() * 90;
       const scr = deskScreens.get("conseil_business");
-      if (scr && people.get("conseil_business")?.presence === "lunch") scr.emissiveIntensity = lesson ? 1.15 : 0.18;
+      if (scr && people.get("conseil_business")?.presence === "lunch") {
+        screenLook.set("conseil_business", lesson ? "app" : "wall");
+        paintScreen("conseil_business");
+        scr.emissive.setHex(0xffffff);
+        scr.emissiveIntensity = lesson ? 1 : 0.35;
+      }
+      nextQuip = now + 9;
       send(florian, lesson ? seatOf("conseil_business") : FLORIAN_POST, "sit");
       return;
     }
-    if (florian.studying) return;
+    if (florian.studying) {
+      // Il révise SCIA, et il le fait savoir.
+      if (florian.mode === "sit" && now > nextQuip) {
+        say("florian", QUIPS[quip++ % QUIPS.length], 4000);
+        nextQuip = now + 40 + Math.random() * 30;
+      }
+      return;
+    }
     if (florian.mode === "sit") {
       // Assis à son poste ; de temps en temps, il se lève pour une tournée de quelques postes.
       if (now < nextTour) return;
@@ -2326,7 +2556,7 @@ export function createOffice(
     const instant = lastCeoCheck === 0 || firstCeoCheck || preview;
     firstCeoCheck = false;
     const screen = deskScreens.get("ceo");
-    if (screen) screen.emissiveIntensity = night ? 0 : 0.9;
+    if (screen) screen.emissiveIntensity = night ? 0 : 1;
     if (night && ceo.mode === "sit") {
       const lieDown = () => {
         ceo.mode = "sleep";
@@ -2549,6 +2779,7 @@ export function createOffice(
       camera.lookAt(controls.target);
       if (k >= 1) anim = null;
     }
+    updateCutaways();
     // Petit balancement automatique de la caméra entre deux bornes.
     if (controls.autoRotate) {
       const az = controls.getAzimuthalAngle();
