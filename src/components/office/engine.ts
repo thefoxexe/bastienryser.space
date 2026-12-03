@@ -4,6 +4,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { BloomEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from "postprocessing";
+import { N8AOPostPass } from "n8ao";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { TessellateModifier } from "three/examples/jsm/modifiers/TessellateModifier.js";
 import { sciaLesson, zurichClock } from "@/lib/schedule";
@@ -3190,11 +3192,35 @@ export function createOffice(
   renderer.domElement.addEventListener("pointerdown", onDown);
   renderer.domElement.addEventListener("pointerup", onUp);
 
+  // Rendu « studio » : ombres de contact douces partout (N8AO), léger halo sur ce qui brille (écrans, phares,
+  // enseigne), reflets d'un éclairage de studio sur toutes les matières. Allégé sur téléphone.
+  const light = window.matchMedia("(pointer: coarse)").matches || Math.min(window.innerWidth, window.innerHeight) < 600;
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.32;
+  renderer.toneMapping = THREE.NoToneMapping;
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: light ? 0 : 4 });
+  composer.addPass(new RenderPass(scene, camera));
+  const ao = new N8AOPostPass(scene, camera, container.clientWidth || 1, container.clientHeight || 1);
+  ao.configuration.aoRadius = 0.9;
+  ao.configuration.distanceFalloff = 1.2;
+  ao.configuration.intensity = 2.6;
+  ao.configuration.halfRes = light;
+  ao.setQualityMode(light ? "Performance" : "Medium");
+  composer.addPass(ao);
+  composer.addPass(
+    new EffectPass(
+      camera,
+      new BloomEffect({ luminanceThreshold: 0.82, luminanceSmoothing: 0.25, intensity: 0.55, mipmapBlur: true }),
+      new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
+    ),
+  );
+
   // Taille
   const resize = () => {
     const w = container.clientWidth;
     const h = container.clientHeight;
     renderer.setSize(w, h, false);
+    composer.setSize(w, h, false);
     renderer.domElement.style.width = `${w}px`;
     renderer.domElement.style.height = `${h}px`;
     camera.aspect = w / h;
@@ -3339,7 +3365,7 @@ export function createOffice(
         camera.position.add(shift);
       }
     }
-    renderer.render(scene, camera);
+    composer.render(dt);
 
     if (labelCb && nowMs - lastLabels > 33) {
       lastLabels = nowMs;
@@ -3454,6 +3480,7 @@ export function createOffice(
       brandTex.dispose();
       for (const b of boards.values()) b.tex.dispose();
       envTex.dispose();
+      composer.dispose();
       window.clearInterval(upTimer);
       renderer.dispose();
       renderer.domElement.remove();
