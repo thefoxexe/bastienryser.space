@@ -205,6 +205,13 @@ function officeHours(d = new Date()) {
   return minutes >= 8 * 60 && minutes <= 17 * 60 + 30;
 }
 
+/** Date d'une relance : N jours après l'envoi ; un samedi ou un dimanche glisse au lundi, à la même heure. */
+function followupAt(from: Date, days: number) {
+  const d = new Date(from.getTime() + days * 86400_000);
+  const wd = zurich(d).weekday;
+  return new Date(d.getTime() + (wd === "Sat" ? 2 : wd === "Sun" ? 1 : 0) * 86400_000);
+}
+
 /** Début de la journée de Zurich, en UTC (pour compter les envois du jour). */
 function zurichMidnightIso() {
   const now = new Date();
@@ -468,7 +475,7 @@ async function sendDue(db: SupabaseClient, s: Settings, g: Seg, box: MailBox, ma
           const days = s.followup_days[(f.step ?? 1) - 1];
           // Relance en trop (réglage réduit depuis la rédaction) : annulée.
           if (!days) await db.from("prospect_messages").update({ status: "cancelled" }).eq("id", f.id);
-          else await db.from("prospect_messages").update({ scheduled_at: new Date(now.getTime() + days * 86400_000).toISOString() }).eq("id", f.id);
+          else await db.from("prospect_messages").update({ scheduled_at: followupAt(now, days).toISOString() }).eq("id", f.id);
         }
       }
       await log(db, g.writer, s.business_id, `${msg.step ? "Relance envoyée" : "E-mail envoyé"} à ${p.name} (${p.email})`);
