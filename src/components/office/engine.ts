@@ -1762,13 +1762,18 @@ export function createOffice(
     prospection: { pos: [0.1, 2.05, -6.96], rotY: 0, w: 3.1 },
     reseaux: { pos: [3.7, 2.05, -6.96], rotY: 0, w: 3.1 },
     web: { pos: [7.3, 2.15, -6.96], rotY: 0, w: 3.1 },
+    // Inscriptions de l'application : bureau du CEO, au-dessus du canapé (seulement si le business a une application).
+    inscrits: { pos: [-9.94, 2.15, -3.6], rotY: Math.PI / 2, w: 2.3 },
   };
+  const boardFrames = new Map<string, THREE.Object3D>();
   for (const [id, spot] of Object.entries(BOARD_SPOTS)) {
+    if (id === "inscrits" && !init.boards.some((b) => b.id === id)) continue;
     const h = (spot.w * 9) / 16;
     const frame = box(spot.w + 0.16, h + 0.16, 0.08, 0x111214, 0.04, 0.3);
     frame.position.set(spot.pos[0] - (spot.rotY ? 0.05 : 0), spot.pos[1], spot.pos[2] - (spot.rotY ? 0 : 0.05));
     frame.rotation.y = spot.rotY;
     world.add(frame);
+    boardFrames.set(id, frame);
     const data = init.boards.find((b) => b.id === id) ?? { id, title: id, kpis: [] };
     const tex = boardTexture(data, accent);
     const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
@@ -2139,7 +2144,7 @@ export function createOffice(
   world.add(roof);
   const cutaways = [
     { walls: [wallBackL, wallBackR], hung: [...backHung, ...backWins], outside: (c: THREE.Vector3) => c.z < -7.4, k: 1 },
-    { walls: [wallLeft], hung: [bezel, bigScreen, ...leftWins], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
+    { walls: [wallLeft], hung: [bezel, bigScreen, ...leftWins, ...[boards.get("inscrits")?.mesh, boardFrames.get("inscrits")].filter((o): o is THREE.Object3D => !!o)], outside: (c: THREE.Vector3) => c.x < -10.4, k: 1 },
     { walls: [wallRight], hung: [tvFrame, tvScreen, clock.group, upBoard, upFrame, ...rightWins], outside: (c: THREE.Vector3) => c.x > 10.4, k: 1 },
     { walls: [wallFront], hung: [...frontWins], outside: (c: THREE.Vector3) => c.z > 5.1, k: 1 },
   ];

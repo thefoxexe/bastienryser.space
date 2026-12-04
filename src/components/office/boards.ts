@@ -25,13 +25,37 @@ export function prospectionBoard(s: OfficeStats): BoardData {
   };
 }
 
+/** Inscriptions de l'application (relevé panel-stats) : null si le business n'a pas de connecteur « Application ». */
+export type SignupStats = { organizations?: number; users?: number; paying?: number; onboarded?: number; active30?: number; new30: number | null };
+
+export function signupBoard(a: SignupStats): BoardData {
+  const bars = [
+    { label: "Inscrites", value: a.organizations },
+    { label: "Configurées", value: a.onboarded },
+    { label: "Actives · 30 j", value: a.active30 },
+    { label: "Payantes", value: a.paying },
+  ].filter((b): b is { label: string; value: number } => typeof b.value === "number");
+  return {
+    id: "inscrits",
+    title: "Inscriptions",
+    kpis: [
+      { label: "Entreprises", value: n(a.organizations) },
+      { label: "Utilisateurs", value: n(a.users) },
+      { label: "Payantes", value: n(a.paying) },
+      { label: "Nouvelles · 30 j", value: n(a.new30) },
+    ],
+    bars,
+  };
+}
+
 export type WallStats = {
   social: { posts: number; reach: number | null; interactions: number | null; followers: number | null };
   search: { clicks: number | null; impressions: number | null; visits: number | null; spark: number[] };
 };
 
-export function wallBoards(w: WallStats, office: OfficeStats): BoardData[] {
+export function wallBoards(w: WallStats, office: OfficeStats, signups: SignupStats | null = null): BoardData[] {
   return [
+    ...(signups ? [signupBoard(signups)] : []),
     prospectionBoard(office),
     {
       id: "reseaux",
