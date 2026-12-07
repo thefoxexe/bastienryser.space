@@ -425,17 +425,47 @@ async function sendDue(db: SupabaseClient, s: Settings, g: Seg, box: MailBox, ma
   let room = exactly !== undefined ? Math.min(remaining, exactly) : manual ? Math.min(remaining, 3) : Math.min(2, Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0));
   if (room <= 0) return 0;
 
-  const { data: due } = await db
-    .from("prospect_messages")
-    .select("id, prospect_id, step, subject, body")
-    .eq("business_id", s.business_id)
-    .eq("segment", g.segment)
-    .eq("direction", "out")
-    .eq("status", "approved")
-    .lte("scheduled_at", new Date().toISOString())
-    .order("step", { ascending: false }) // les relances d'abord : elles sont attendues
-    .order("scheduled_at")
-    .limit(room * 3);
+  // Relances et premiers e-mails se partagent la journée : la moitié du plafond au moins reste aux premiers e-mails,
+  // sinon une vague de relances bloquerait pendant des jours les e-mails déjà validés.
+  const dueOf = (followups: boolean) => {
+    const q = db
+      .from("prospect_messages")
+      .select("id, prospect_id, step, subject, body")
+      .eq("business_id", s.business_id)
+      .eq("segment", g.segment)
+      .eq("direction", "out")
+      .eq("status", "approved")
+      .lte("scheduled_at", new Date().toISOString());
+    return (followups ? q.gt("step", 0) : q.eq("step", 0)).order("scheduled_at").limit(room * 3);
+  };
+  const [{ data: follow }, { data: firsts }, { count: followToday }] = await Promise.all([
+    dueOf(true),
+    dueOf(false),
+    db
+      .from("prospect_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("business_id", s.business_id)
+      .eq("segment", g.segment)
+      .eq("direction", "out")
+      .eq("status", "sent")
+      .gt("step", 0)
+      .gte("sent_at", zurichMidnightIso()),
+  ]);
+  const share = Math.ceil(g.limit / 2);
+  const firstToday = g.limit - remaining - (followToday ?? 0);
+  const F = follow ?? [];
+  const P = firsts ?? [];
+  const due: typeof F = [];
+  // Relances d'abord tant qu'elles sont sous leur moitié et en retard sur les premiers e-mails, puis en alternance.
+  let turnFollow = (followToday ?? 0) < share && (followToday ?? 0) <= firstToday;
+  if ((followToday ?? 0) >= share) due.push(...P, ...F);
+  else {
+    while (F.length || P.length) {
+      const next = (turnFollow && F.length) || !P.length ? F.shift() : P.shift();
+      if (next) due.push(next);
+      turnFollow = !turnFollow;
+    }
+  }
 
   let sent = 0;
   for (const msg of due ?? []) {
@@ -698,6 +728,9 @@ async function readSites(db: SupabaseClient, s: Settings, g: Seg, customers: str
       await log(db, g.reader, s.business_id, `${p.name} est déjà client : jamais contacté.`);
       continue;
     }
+    // Marqué avant la lecture : si la fonction est coupée en pleine lecture (site trop lourd), l'entreprise
+    // n'est pas reprise au passage suivant et ne bloque plus toute la file.
+    await db.from("prospects").update({ status: "error", error: "Lecture du site interrompue (site trop lourd).", updated_at: now }).eq("id", p.id);
     try {
       const site = await readSite(p.website ?? "");
       if (!site.email) {
@@ -716,7 +749,7 @@ async function readSites(db: SupabaseClient, s: Settings, g: Seg, customers: str
         await log(db, g.reader, s.business_id, `${p.name} écartée : trop grande (${big}).`);
         continue;
       }
-      await db.from("prospects").update({ email: site.email, site_text: site.text, status: "qualified", updated_at: now }).eq("id", p.id);
+      await db.from("prospects").update({ email: site.email, site_text: site.text, status: "qualified", error: null, updated_at: now }).eq("id", p.id);
       await log(db, g.reader, s.business_id, `${p.name} : site lu, e-mail ${site.email}.`);
       qualified++;
     } catch (e) {

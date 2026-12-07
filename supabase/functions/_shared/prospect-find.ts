@@ -101,7 +101,7 @@ async function fetchPage(url: string): Promise<string | null> {
     });
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return null;
     const text = await res.text();
-    return text.slice(0, 400_000);
+    return text.slice(0, 250_000);
   } catch {
     return null;
   }
@@ -123,11 +123,16 @@ export function pageText(html: string) {
 
 function emailsIn(html: string): string[] {
   // Adresses masquées en entités HTML (&#105;nfo&#064;…) : décodées avant la recherche.
+  // Images et polices intégrées (base64) et longs blocs sans espace : retirés d'abord, en une passe linéaire.
+  // Sans ça, la recherche d'adresses repart de chaque caractère de ces blocs et la fonction dépasse son temps de calcul.
   const decoded = html
+    .replace(/data:[a-z0-9.+\/-]+;base64,[a-z0-9+\/=]*/gi, " ")
+    .replace(/[a-z0-9._%+\/=-]{300,}/gi, " ")
+    .replace(/\s+/g, " ")
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/\s*(&#64;|&#x40;|\[at\]|\(at\)|\{at\})\s*/gi, "@")
-    .replace(/\s*(\[dot\]|\(dot\)|\{dot\})\s*/gi, ".")
+    .replace(/ ?(&#64;|&#x40;|\[at\]|\(at\)|\{at\}) ?/gi, "@")
+    .replace(/ ?(\[dot\]|\(dot\)|\{dot\}) ?/gi, ".")
     .replace(/%40/g, "@");
   const found = new Set<string>();
   for (const m of decoded.matchAll(/mailto:([^"'?>\s]+)/gi)) found.add(decodeURIComponent(m[1]).toLowerCase());
