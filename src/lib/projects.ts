@@ -23,7 +23,8 @@ export type Project = {
 
 export type ProjectTask = {
   id: string;
-  project_id: string;
+  /** Null : tâche libre du business, sans projet. */
+  project_id: string | null;
   title: string;
   notes: string | null;
   status: TaskStatus;
@@ -122,7 +123,7 @@ export async function getProject(businessId: string, id: string) {
   };
 }
 
-export type OpenTask = ProjectTask & { project: { id: string; name: string }; business: { slug: string; name: string } };
+export type OpenTask = ProjectTask & { project: { id: string; name: string } | null; business: { slug: string; name: string } };
 
 /**
  * Tâches à faire, tous projets en cours confondus (ou ceux d'un business) :
@@ -132,38 +133,51 @@ export async function listOpenTasks(options: { businessId?: string; limit?: numb
   const supabase = await createClient();
   let q = supabase
     .from("project_tasks")
-    .select(`${TASK_COLUMNS}, projects!inner(id,name,status,business_id,businesses!inner(slug,name))`)
+    .select(`${TASK_COLUMNS}, projects(id,name,status), businesses!inner(slug,name)`)
     .neq("status", "done")
-    .neq("projects.status", "done")
     .limit(500);
-  if (options.businessId) q = q.eq("projects.business_id", options.businessId);
+  if (options.businessId) q = q.eq("business_id", options.businessId);
   const { data } = await q;
-  type Row = ProjectTask & { projects: { id: string; name: string; businesses: { slug: string; name: string } } };
+  type Row = ProjectTask & { projects: { id: string; name: string; status: ProjectStatus } | null; businesses: { slug: string; name: string } };
   const rank = { high: 0, normal: 1, low: 2 } as const;
-  const rows = ((data ?? []) as unknown as Row[]).sort(
-    (a, b) =>
-      (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") ||
-      Number(b.status === "doing") - Number(a.status === "doing") ||
-      rank[a.priority] - rank[b.priority] ||
-      a.position - b.position,
-  );
-  return rows.slice(0, options.limit ?? 500).map(({ projects, ...t }) => ({
+  // Les tâches d'un projet terminé ne sont plus à faire ; les tâches libres le restent.
+  const rows = ((data ?? []) as unknown as Row[])
+    .filter((t) => !t.projects || t.projects.status !== "done")
+    .sort(
+      (a, b) =>
+        (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") ||
+        Number(b.status === "doing") - Number(a.status === "doing") ||
+        rank[a.priority] - rank[b.priority] ||
+        a.position - b.position,
+    );
+  return rows.slice(0, options.limit ?? 500).map(({ projects, businesses, ...t }) => ({
     ...t,
-    project: { id: projects.id, name: projects.name },
-    business: { slug: projects.businesses.slug, name: projects.businesses.name },
+    project: projects ? { id: projects.id, name: projects.name } : null,
+    business: { slug: businesses.slug, name: businesses.name },
   }));
 }
 
-/** Nombre de tâches en retard ou dues aujourd'hui (badge du menu). */
-export async function countDueTasks(): Promise<number> {
+/** Tâches cochées récemment d'un business (pour pouvoir revenir en arrière). */
+export async function listDoneTasks(businessId: string, limit = 15): Promise<OpenTask[]> {
   const supabase = await createClient();
-  const { count } = await supabase
+  const { data } = await supabase
     .from("project_tasks")
-    .select("id, projects!inner(status)", { count: "exact", head: true })
-    .neq("status", "done")
-    .neq("projects.status", "done")
-    .lte("due_date", today());
-  return count ?? 0;
+    .select(`${TASK_COLUMNS}, projects(id,name), businesses!inner(slug,name)`)
+    .eq("business_id", businessId)
+    .eq("status", "done")
+    .order("done_at", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  type Row = ProjectTask & { projects: { id: string; name: string } | null; businesses: { slug: string; name: string } };
+  return ((data ?? []) as unknown as Row[]).map(({ projects, businesses, ...t }) => ({ ...t, project: projects, business: businesses }));
+}
+
+/** Nombre de tâches en retard ou dues aujourd'hui (badge du menu). */
+export async function countDueTasks(businessId?: string): Promise<number> {
+  const supabase = await createClient();
+  let q = supabase.from("project_tasks").select("id, projects(status)").neq("status", "done").lte("due_date", today()).limit(1000);
+  if (businessId) q = q.eq("business_id", businessId);
+  const { data } = await q;
+  return ((data ?? []) as unknown as { projects: { status: string } | null }[]).filter((t) => !t.projects || t.projects.status !== "done").length;
 }
 
 /** Chrono en cours (tous projets), pour l'afficher partout dans le panel. */

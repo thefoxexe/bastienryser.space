@@ -91,7 +91,7 @@ export default async function DataOverview({ params, searchParams }: PageProps<"
           hint={down.length ? `${down.length} site${down.length > 1 ? "s" : ""} injoignable${down.length > 1 ? "s" : ""}` : measured.length ? "Tous les sites répondent" : undefined}
           alert={down.length > 0}
           empty={business.websites.length ? "Première mesure sous 5 min" : "Ajouter un site web"}
-          href={business.websites.length ? `${base}/sites` : `/reglages/business/${business.slug}`}
+          href={business.websites.length ? `${base}/sites` : `/b/${business.slug}/reglages`}
         />
       </div>
 
@@ -195,7 +195,7 @@ export default async function DataOverview({ params, searchParams }: PageProps<"
               ))}
             </ul>
           ) : (
-            <EmptyState icon={<Globe />} title="Aucun site web" description="Ajoute les adresses des sites dans les réglages du business pour les surveiller." action={<ButtonLink href={`/reglages/business/${business.slug}`} size="sm">Ajouter</ButtonLink>} />
+            <EmptyState icon={<Globe />} title="Aucun site web" description="Ajoute les adresses des sites dans les réglages du business pour les surveiller." action={<ButtonLink href={`/b/${business.slug}/reglages`} size="sm">Ajouter</ButtonLink>} />
           )}
         </div>
       </Card>

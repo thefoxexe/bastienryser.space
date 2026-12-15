@@ -7,7 +7,8 @@ import { Button } from "@/components/ui";
 import { listAlerts } from "@/lib/alerts";
 import { getViewer } from "@/lib/auth";
 import { listBusinesses } from "@/lib/data";
-import { countDueTasks, runningTimer } from "@/lib/projects";
+import { runningTimer } from "@/lib/projects";
+import { todayCount } from "@/lib/today";
 
 export default async function PanelLayout({ children }: LayoutProps<"/">) {
   const viewer = await getViewer();
@@ -34,11 +35,11 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
     );
   }
 
-  const [businesses, alerts, cookieStore, dueTasks, timer] = await Promise.all([
+  const [businesses, alerts, cookieStore, todo, timer] = await Promise.all([
     listBusinesses(),
     listAlerts(),
     cookies(),
-    countDueTasks().catch(() => 0),
+    todayCount().catch(() => 0),
     runningTimer().catch(() => null),
   ]);
   const themeCookie = cookieStore.get("theme")?.value;
@@ -49,8 +50,7 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
       <Sidebar
         email={viewer.email}
         theme={theme}
-        alerts={alerts.length}
-        dueTasks={dueTasks}
+        todo={todo}
         timer={timer}
         businesses={businesses.map((b) => ({
           slug: b.slug,

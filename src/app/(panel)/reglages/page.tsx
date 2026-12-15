@@ -120,7 +120,7 @@ export default async function SettingsPage() {
                     <Link href={`/b/${b.slug}`} className="text-sm font-medium hover:underline">{b.name}</Link>
                     <p className="truncate text-[13px] text-muted">{b.websites.map((w) => w.replace(/^https?:\/\//, "")).join(" · ") || b.description || `/b/${b.slug}`}</p>
                   </div>
-                  <ButtonLink href={`/reglages/business/${b.slug}`} variant="ghost" size="icon" aria-label="Modifier">
+                  <ButtonLink href={`/b/${b.slug}/reglages`} variant="ghost" size="icon" aria-label="Modifier">
                     <Pencil />
                   </ButtonLink>
                   <form action={setArchived}>

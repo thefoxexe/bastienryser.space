@@ -142,7 +142,7 @@ export async function KpiStrip({ businesses, business, period, base }: { busines
           hint={down ? `${down} site${down > 1 ? "s" : ""} injoignable${down > 1 ? "s" : ""}` : `${measured.length} site${measured.length > 1 ? "s" : ""} surveillé${measured.length > 1 ? "s" : ""}`}
           alert={down > 0}
           empty="Ajouter un site"
-          href={business ? `/reglages/business/${business.slug}` : "/reglages"}
+          href={business ? `/b/${business.slug}/reglages` : "/reglages"}
           link={link.sites}
         />
       </section>

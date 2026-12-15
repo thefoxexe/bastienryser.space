@@ -1,96 +1,125 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, PenSquare, RotateCw } from "lucide-react";
-import { ActivityFeed } from "@/components/activity-feed";
-import { BusinessMark } from "@/components/business-mark";
+import { AlertTriangle, ChevronRight, MessageSquareReply, Phone, RotateCw } from "lucide-react";
+import { KpiTile } from "@/components/kpi-tile";
+import { appConnector } from "@/lib/app-stats";
 import { NetworkIcon } from "@/components/network-icon";
-import { PostRow, postTitle } from "@/components/posts/post-row";
 import { Page } from "@/components/shell/page";
-import { Button, ButtonLink, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
-import { cn } from "@/components/ui/cn";
-import { listAlerts } from "@/lib/alerts";
-import { listActivity, listBusinesses, listPosts, type PostSummary } from "@/lib/data";
-import { TodoCard } from "@/components/todo-card";
-import { listOpenTasks } from "@/lib/projects";
-import { CashSection } from "@/components/cash/cash-section";
+import { QuickReview } from "@/components/today/quick-review";
+import { TodoList } from "@/components/todo-list";
+import { Badge, Button, ButtonLink, Card, PageHeader } from "@/components/ui";
 import { cashOverview } from "@/lib/cash";
-import { OfficePreviewSection } from "@/components/office/office-section";
-import { formatDate, formatTime, TIME_ZONE, zurichDayKey } from "@/lib/format";
+import { listBusinesses } from "@/lib/data";
+import { formatDate, formatRelative, TIME_ZONE } from "@/lib/format";
+import { lastDays } from "@/lib/metrics";
 import { NETWORKS } from "@/lib/social/networks";
+import { createClient } from "@/lib/supabase/server";
+import { loadToday } from "@/lib/today";
 import { retryTarget } from "./b/[slug]/reseaux/actions";
 
-export const metadata: Metadata = { title: "Tableau de bord" };
+export const metadata: Metadata = { title: "Aujourd'hui" };
 
-export default async function DashboardPage() {
+const CHF = { kind: "currency", currency: "CHF" } as const;
+
+/** Nouvelles inscriptions du mois (applications branchées), chiffres réels relevés par le connecteur. */
+async function signupsThisMonth() {
+  const supabase = await createClient();
+  const start = `${new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(new Date()).slice(0, 7)}-01`;
+  const { data } = await supabase.from("metric_points").select("value").eq("metric", "app_signups").gte("day", start);
+  return data?.length ? data.reduce((a, r) => a + Number(r.value), 0) : null;
+}
+
+/**
+ * Aujourd'hui : une seule liste de ce qui attend une action, tous business confondus, triée par urgence.
+ * Traiter un élément ici ou dans son app revient au même : c'est la même donnée.
+ */
+export default async function TodayPage() {
   const now = new Date();
-  const in14 = new Date(now.getTime() + 14 * 86400_000);
-  const [businesses, alerts, upcoming, recent, activity] = await Promise.all([
-    listBusinesses(),
-    listAlerts(),
-    listPosts({ statuses: ["scheduled", "publishing"], from: new Date(now.getTime() - 3600_000).toISOString(), to: in14.toISOString(), order: "scheduled_asc", limit: 200 }),
-    listPosts({ statuses: ["published", "partial", "failed"], limit: 30 }),
-    listActivity({ limit: 15 }),
+  const [today, businesses, signups] = await Promise.all([loadToday(), listBusinesses(), signupsThisMonth()]);
+  const [cash, appBiz] = await Promise.all([
+    cashOverview(businesses),
+    Promise.all(businesses.map(async (b) => ((await appConnector(b.id).catch(() => null)) ? b : null))).then((l) => l.find(Boolean) ?? null),
   ]);
-  const [cash, tasks] = await Promise.all([cashOverview(businesses), listOpenTasks({ limit: 6 })]);
-  // Le business qui a son équipe d'agents : aperçu de son bureau à côté de l'argent gagné.
-  const officeBiz = businesses.find((b) => b.modules.includes("prospection")) ?? null;
-  const byId = new Map(businesses.map((b) => [b.id, b]));
-  const bizMap = new Map(businesses.map((b) => [b.id, { name: b.name, color: b.color }]));
+  const appHref = appBiz ? `/b/${appBiz.slug}/app` : "/reglages";
+  const { replies, reviews, reviewTotal, tasks, calls, alerts } = today;
+  const urgent = replies.length + reviewTotal + tasks.length + alerts.length;
   const helloRaw = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" }).format(now);
   const hello = helloRaw.charAt(0).toUpperCase() + helloRaw.slice(1);
   const hour = Number(new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(now));
+  const reviewBiz = reviews[0]?.business;
 
   return (
-    <Page>
+    <Page className="max-w-[860px]">
       <PageHeader
         eyebrow={hello}
         title={hour < 18 ? "Bonjour Bastien" : "Bonsoir Bastien"}
-        description={
-          alerts.length
-            ? `${alerts.length} point${alerts.length > 1 ? "s" : ""} à traiter · ${upcoming.length} post${upcoming.length > 1 ? "s" : ""} prévu${upcoming.length > 1 ? "s" : ""} sur 14 jours`
-            : `Tout est en ordre · ${upcoming.length} post${upcoming.length > 1 ? "s" : ""} prévu${upcoming.length > 1 ? "s" : ""} sur 14 jours`
-        }
-        actions={
-          businesses[0] ? (
-            <ButtonLink href={`/b/${businesses[0].slug}/reseaux`} variant="brand">
-              <PenSquare /> Nouveau post
-            </ButtonLink>
-          ) : null
-        }
+        description={urgent ? `${urgent} chose${urgent > 1 ? "s" : ""} t'attend${urgent > 1 ? "ent" : ""} aujourd'hui.` : "Rien d'urgent. Tout est à jour."}
       />
 
-      {/* L'argent d'abord : tous business, en CHF */}
-      <CashSection cash={cash} businesses={businesses} aside={officeBiz ? <OfficePreviewSection business={officeBiz} /> : undefined} />
+      {replies.length ? (
+        <Section title="Réponses à traiter" count={replies.length}>
+          <ul className="divide-y divide-border">
+            {replies.map((r) => (
+              <li key={r.id}>
+                <Link href={`/b/${r.business.slug}/prospection/${r.id}`} className="flex items-start gap-3 px-5 py-3 transition hover:bg-fill sm:px-6">
+                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-fill">
+                    <MessageSquareReply className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate text-[14px] font-medium">{r.name}</span>
+                      <Badge tone={r.status === "interested" ? "success" : "info"}>{r.status === "interested" ? "Intéressé" : "Réponse"}</Badge>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 text-[13px] text-muted">{r.excerpt}</span>
+                    <span className="mt-0.5 block text-[12px] text-faint">
+                      {r.business.name} · {formatRelative(r.at)}
+                    </span>
+                  </span>
+                  <ChevronRight className="mt-1 size-4 shrink-0 text-faint" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
 
-      {/* Tâches et journal, en un coup d'œil */}
-      <div className="grid gap-6 lg:grid-cols-2 [&>*:only-child]:lg:col-span-2">
-        <TodoCard tasks={tasks} href={"/projets"} />
-        <Card>
-          <CardHeader title="Journal d'activité" />
-          <div className="max-h-[360px] overflow-y-auto p-5 pt-4">
-            <ActivityFeed entries={activity.slice(0, 8)} businesses={bizMap} />
-          </div>
-        </Card>
-      </div>
+      {reviews.length ? (
+        <Section
+          title="E-mails à valider"
+          count={reviewTotal}
+          action={
+            reviewBiz && reviewTotal > reviews.length ? (
+              <Link href={`/b/${reviewBiz.slug}/prospection`} className="flex items-center gap-0.5 text-[13px] text-muted hover:text-text">
+                Tout voir <ChevronRight className="size-4" />
+              </Link>
+            ) : null
+          }
+        >
+          <QuickReview items={reviews} />
+        </Section>
+      ) : null}
 
-      {/* À traiter */}
+      {tasks.length ? (
+        <Section title="Tâches du jour" count={tasks.length}>
+          <TodoList tasks={tasks} today={lastDays(1)[0]} />
+        </Section>
+      ) : null}
+
       {alerts.length ? (
-        <Card className="animate-rise overflow-hidden [animation-delay:60ms]">
-          <div className="flex items-center gap-2.5 px-5 pb-2 pt-5 sm:px-6">
-            <h2 className="text-[17px] font-semibold">À traiter</h2>
-            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1.5 text-[11px] font-semibold text-ink-text">{alerts.length}</span>
-          </div>
-          <ul className="divide-y divide-border px-1 pb-1">
+        <Section title="Alertes" count={alerts.length}>
+          <ul className="divide-y divide-border">
             {alerts.map((a) => {
-              const b = byId.get(a.business_id);
+              const b = today.businesses.get(a.business_id);
               if (!b) return null;
               if (a.kind === "failed_post") {
                 return (
-                  <li key={a.target_id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+                  <li key={a.target_id} className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:px-6">
                     <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--danger)_11%,transparent)] text-danger"><AlertTriangle className="size-3.5" /></span>
+                      <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--danger)_11%,transparent)] text-danger">
+                        <AlertTriangle className="size-3.5" />
+                      </span>
                       <div className="min-w-0">
-                        <Link href={`/b/${b.slug}/reseaux/posts/${a.post_id}`} className="text-sm font-medium hover:underline">
+                        <Link href={`/b/${b.slug}/reseaux/posts/${a.post_id}`} className="text-[14px] font-medium hover:underline">
                           Échec sur {NETWORKS[a.network].label} · {a.title}
                         </Link>
                         <p className="mt-0.5 text-[13px] text-muted">
@@ -109,11 +138,13 @@ export default async function DashboardPage() {
               }
               const expired = a.account.status === "expired" || (a.account.token_expires_at && new Date(a.account.token_expires_at) < now);
               return (
-                <li key={a.account.id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+                <li key={a.account.id} className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:px-6">
                   <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-fill text-text"><NetworkIcon network={a.account.network} className="size-3.5" /></span>
+                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-fill">
+                      <NetworkIcon network={a.account.network} className="size-3.5" />
+                    </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium">
+                      <p className="text-[14px] font-medium">
                         {a.account.status === "error"
                           ? `Problème de connexion : ${a.account.display_name}`
                           : expired
@@ -123,7 +154,6 @@ export default async function DashboardPage() {
                       <p className="mt-0.5 text-[13px] text-muted">
                         {b.name} · {NETWORKS[a.account.network].label}
                         {a.account.token_expires_at ? ` · ${expired ? "expirée le" : "expire le"} ${formatDate(a.account.token_expires_at)}` : ""}
-                        {a.account.last_error ? ` · ${a.account.last_error}` : ""}
                       </p>
                     </div>
                   </div>
@@ -134,141 +164,48 @@ export default async function DashboardPage() {
               );
             })}
           </ul>
-        </Card>
+        </Section>
       ) : null}
 
-      {/* Cartes par business */}
-      <section className="flex flex-col gap-4">
-        <h2 className="text-[22px] font-semibold">Business</h2>
-        {businesses.length ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {businesses.map((b) => {
-              const next = upcoming.filter((p) => p.business_id === b.id).slice(0, 2);
-              const last = recent.filter((p) => p.business_id === b.id).slice(0, 2);
-              const bAlerts = alerts.filter((a) => a.business_id === b.id).length;
-              return (
-                <Card key={b.id} className="group flex flex-col overflow-hidden transition-shadow duration-300 hover:shadow-pop">
-                  <Link href={`/b/${b.slug}`} className="flex items-center gap-3 px-5 pb-3 pt-5">
-                    <BusinessMark name={b.name} color={b.color} logoUrl={b.logo_url} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[17px] font-semibold tracking-[-0.02em]">{b.name}</p>
-                      <p className="truncate text-[12px] text-muted">{b.websites[0]?.replace(/^https?:\/\//, "") ?? b.description ?? ""}</p>
-                    </div>
-                    {bAlerts ? (
-                      <span className="rounded-full bg-[color-mix(in_oklab,var(--danger)_11%,transparent)] px-2.5 py-0.5 text-[12px] font-medium text-danger">{bAlerts} alerte{bAlerts > 1 ? "s" : ""}</span>
-                    ) : (
-                      <ArrowUpRight className="size-4 text-faint transition group-hover:text-text" />
-                    )}
-                  </Link>
-                  <div className="flex flex-1 flex-col gap-3 px-5 pb-5">
-                    <MiniList title="Prochains" icon={<Clock />} posts={next} slug={b.slug} empty="Rien de programmé" />
-                    <MiniList title="Derniers publiés" icon={<CheckCircle2 />} posts={last} slug={b.slug} empty="Aucune publication" />
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        ) : (
-          <Card>
-            <EmptyState title="Aucun business" description="Crée ton premier business pour commencer." action={<ButtonLink href="/reglages/business/nouveau" size="sm">Créer un business</ButtonLink>} />
-          </Card>
-        )}
-      </section>
+      {calls.length ? (
+        <Section title="À appeler">
+          <ul className="divide-y divide-border">
+            {calls.map((c) => (
+              <li key={c.business.id}>
+                <Link href={`/b/${c.business.slug}/prospection/a-appeler`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-fill sm:px-6">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-fill">
+                    <Phone className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1 text-[14px]">
+                    <span className="font-medium">{c.count}</span> entreprise{c.count > 1 ? "s" : ""} sans e-mail à appeler
+                    <span className="block text-[12px] text-muted">{c.business.name}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-faint" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
 
-      {/* Calendrier 14 jours */}
-      <Card>
-        <CardHeader title="14 prochains jours" description="Tous business confondus" />
-        <span id="calendrier" className="sr-only" />
-        <FourteenDays posts={upcoming} businesses={byId} start={now} />
-      </Card>
-
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <KpiTile label="Encaissé ce mois" amount={cash.hasData ? cash.windows.month.income : null} format={CHF} hint="tous business" empty="Aucun encaissement" href="/reglages" link="/stats/finances" />
+        <KpiTile label="MRR" amount={cash.mrr} format={CHF} hint="abonnements en cours" empty="Aucun abonnement suivi" href="/reglages" link="/stats/mrr" />
+        <KpiTile label="Inscriptions ce mois" value={signups === null ? null : String(signups)} hint="applications branchées" empty="Aucune application" href={appHref} link={appBiz ? appHref : undefined} />
+      </div>
     </Page>
   );
 }
 
-function MiniList({
-  title,
-  icon,
-  posts,
-  slug,
-  empty,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  posts: PostSummary[];
-  slug: string;
-  empty: string;
-}) {
+function Section({ title, count, action, children }: { title: string; count?: number; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div>
-      <p className="mb-1 flex items-center gap-1.5 text-[13px] text-muted [&_svg]:size-3.5">
-        {icon}
-        {title}
-      </p>
-      {posts.length ? (
-        <ul className="-mx-3">
-          {posts.map((p) => (
-            <li key={p.id}>
-              <PostRow post={p} href={`/b/${slug}/reseaux/posts/${p.id}`} />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-[13px] text-muted">{empty}</p>
-      )}
-    </div>
-  );
-}
-
-function FourteenDays({
-  posts,
-  businesses,
-  start,
-}: {
-  posts: PostSummary[];
-  businesses: Map<string, { slug: string; name: string; color: string }>;
-  start: Date;
-}) {
-  const days = Array.from({ length: 14 }, (_, i) => new Date(start.getTime() + i * 86400_000));
-  const today = zurichDayKey(start);
-  const fmt = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "short" });
-  const dayNum = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, day: "numeric" });
-
-  return (
-    <div className="scrollbar-none overflow-x-auto p-5 pt-4">
-      <div className="grid min-w-[980px] gap-1.5" style={{ gridTemplateColumns: "repeat(14, minmax(0, 1fr))" }}>
-        {days.map((d) => {
-          const key = zurichDayKey(d);
-          const list = posts.filter((p) => p.scheduled_at && zurichDayKey(p.scheduled_at) === key);
-          const weekend = ["sam.", "dim."].includes(fmt.format(d));
-          return (
-            <div key={key} className={cn("flex min-h-36 flex-col gap-1.5 rounded-[14px] p-1.5", weekend ? "bg-[color-mix(in_oklab,var(--text)_2.5%,transparent)]" : "bg-fill")}>
-              <div className="flex items-center justify-between px-1 pt-0.5">
-                <span className="text-[12px] text-muted">{fmt.format(d).replace(".", "")}</span>
-                <span className={cn("tabular grid size-6 place-items-center rounded-full text-[13px] font-semibold", key === today ? "bg-ink text-ink-text" : "text-text")}>{dayNum.format(d)}</span>
-              </div>
-              {list.map((p) => {
-                const b = businesses.get(p.business_id);
-                return (
-                  <Link
-                    key={p.id}
-                    href={b ? `/b/${b.slug}/reseaux/posts/${p.id}` : "#"}
-                    className="flex flex-col gap-1 rounded-[10px] bg-surface p-1.5 text-[11px] shadow-card transition-shadow hover:shadow-pop"
-                  >
-                    <span className="tabular flex items-center gap-1 text-muted"><span className="size-1.5 rounded-full bg-faint" />{formatTime(p.scheduled_at!)}</span>
-                    <span className="line-clamp-2 font-medium leading-tight">{postTitle(p)}</span>
-                    <span className="flex gap-0.5 text-muted">
-                      {[...new Set(p.targets.map((t) => t.network))].map((n) => (
-                        <NetworkIcon key={n} network={n} className="size-3" />
-                      ))}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          );
-        })}
+    <Card className="animate-rise overflow-hidden">
+      <div className="flex items-center gap-2.5 px-5 pb-2 pt-5 sm:px-6">
+        <h2 className="text-[17px] font-semibold">{title}</h2>
+        {count ? <span className="tabular grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1.5 text-[11px] font-semibold text-ink-text">{count}</span> : null}
+        <span className="ml-auto">{action}</span>
       </div>
-    </div>
+      {children}
+    </Card>
   );
 }

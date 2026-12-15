@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { FolderKanban, LayoutGrid, LogOut, Menu, Plus, Settings, Users, X } from "lucide-react";
+import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
 import { cn } from "@/components/ui/cn";
@@ -22,16 +22,14 @@ export function Sidebar({
   businesses,
   email,
   theme,
-  alerts,
-  dueTasks = 0,
+  todo = 0,
   timer = null,
 }: {
   businesses: SidebarBusiness[];
   email: string | null;
   theme: "light" | "dark" | "system";
-  alerts: number;
-  /** Tâches de projet dues aujourd'hui ou en retard. */
-  dueTasks?: number;
+  /** Ce qui attend une action aujourd'hui (pastille de « Aujourd'hui »). */
+  todo?: number;
   /** Chrono de pointage en cours, affiché sous « Projets ». */
   timer?: { started_at: string; project_id: string; project: string; slug: string } | null;
 }) {
@@ -42,29 +40,16 @@ export function Sidebar({
   const nav = (
     // Ferme le menu mobile dès qu'un lien est suivi.
     <div className="flex h-full flex-col" onClickCapture={(e) => (e.target as HTMLElement).closest("a") && setOpen(false)}>
-      <div className="flex h-16 items-center px-5">
-        <Link href="/" aria-label="Tableau de bord">
+      {/* Sur mobile, la barre du haut tient déjà ce rôle. */}
+      <div className="hidden h-16 items-center px-5 lg:flex">
+        <Link href="/" aria-label="Aujourd'hui">
           <Logo />
         </Link>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="ml-auto grid size-8 place-items-center rounded-full text-muted hover:bg-[color-mix(in_oklab,var(--text)_6%,transparent)] lg:hidden"
-          aria-label="Fermer le menu"
-        >
-          <X className="size-4" />
-        </button>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4 pt-2">
-        <NavLink href="/" active={pathname === "/"} icon={<LayoutGrid />} badge={alerts}>
-          Tableau de bord
-        </NavLink>
-        <NavLink href="/equipe" active={pathname === "/equipe"} icon={<Users />}>
-          Équipe
-        </NavLink>
-        <NavLink href="/projets" active={pathname === "/projets"} icon={<FolderKanban />} badge={dueTasks}>
-          Projets
+        <NavLink href="/" active={pathname === "/"} icon={<CalendarCheck2 />} badge={todo}>
+          Aujourd&apos;hui
         </NavLink>
         {timer ? (
           <Link
@@ -137,30 +122,38 @@ export function Sidebar({
 
   return (
     <>
-      {/* Barre du haut sur mobile */}
-      <div className="sticky top-0 z-30 bg-[color-mix(in_oklab,var(--bg)_94%,transparent)] backdrop-blur-xl backdrop-saturate-150 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 border-b border-border px-4 pt-[env(safe-area-inset-top)] lg:hidden">
-        <button type="button" onClick={() => setOpen(true)} className="grid size-9 place-items-center rounded-full" aria-label="Ouvrir le menu">
-          <Menu className="size-[18px]" />
-        </button>
-        {current ? (
-          <span className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
+      {/* Barre du haut sur mobile : en haut à gauche, l'endroit où l'on est ; un tap ouvre la liste pour changer de business. */}
+      <div className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 border-b border-border bg-[color-mix(in_oklab,var(--bg)_94%,transparent)] px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl backdrop-saturate-150 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-[15px] font-semibold transition active:bg-fill"
+          aria-expanded={open}
+          aria-label="Changer de business"
+        >
+          {current ? (
             <BusinessMark name={current.name} color={current.color} logoUrl={current.logo_url} size="sm" />
-            <span className="truncate">{current.name}</span>
-          </span>
-        ) : (
-          <Link href="/" aria-label="Tableau de bord">
-            <LogoMark small className="size-6" />
-          </Link>
-        )}
+          ) : (
+            <span className="grid size-[22px] place-items-center rounded-[6px] bg-ink text-ink-text">
+              <CalendarCheck2 className="size-3.5" />
+            </span>
+          )}
+          <span className="truncate">{current ? current.name : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
+          <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open ? "rotate-180" : "")} />
+          {!open && todo > 0 && current ? <span className="size-2 shrink-0 rounded-full bg-text" aria-label={`${todo} à faire aujourd'hui`} /> : null}
+        </button>
+        <Link href="/" aria-label="Aujourd'hui" className="ml-auto">
+          <LogoMark small className="size-6" />
+        </Link>
       </div>
 
-      {/* Tiroir mobile */}
-      <div className={cn("fixed inset-0 z-40 lg:hidden", open ? "" : "pointer-events-none")} aria-hidden={!open}>
-        <div className={cn("absolute inset-0 bg-black/45 backdrop-blur-[2px] transition-opacity duration-300", open ? "opacity-100" : "opacity-0")} onClick={() => setOpen(false)} />
+      {/* Menu déroulant mobile, sous la barre du haut */}
+      <div className={cn("fixed inset-0 z-20 lg:hidden", open ? "" : "pointer-events-none")} aria-hidden={!open}>
+        <div className={cn("absolute inset-0 bg-black/35 backdrop-blur-[2px] transition-opacity duration-300", open ? "opacity-100" : "opacity-0")} onClick={() => setOpen(false)} />
         <aside
           className={cn(
-            "absolute inset-y-0 left-0 w-[284px] max-w-[85vw] border-r border-border bg-bg pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-pop transition-transform duration-300 ease-[var(--ease-apple)]",
-            open ? "translate-x-0" : "-translate-x-full",
+            "absolute inset-x-0 top-0 max-h-[88dvh] overflow-y-auto rounded-b-[24px] border-b border-border bg-bg pt-[calc(3.5rem+env(safe-area-inset-top))] shadow-pop transition-transform duration-300 ease-[var(--ease-apple)]",
+            open ? "translate-y-0" : "-translate-y-full",
           )}
         >
           {nav}

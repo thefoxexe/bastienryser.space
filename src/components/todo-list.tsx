@@ -45,16 +45,15 @@ export function TodoList({ tasks, today, showBusiness = true, empty = "Rien à f
             >
               <Check className="size-3 text-green opacity-0 transition group-hover:opacity-100" strokeWidth={3} />
             </button>
-            <Link href={`/b/${t.business.slug}/projets/${t.project.id}`} className="min-w-0 flex-1">
+            <Link href={t.project ? `/b/${t.business.slug}/projets/${t.project.id}` : `/b/${t.business.slug}/taches`} className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
                 <span className="truncate text-[14px] font-medium">{t.title}</span>
                 {t.priority === "high" ? <Flag className="size-3 shrink-0 text-danger" aria-label="Priorité haute" /> : null}
                 {t.status === "doing" ? <span className="shrink-0 rounded-full bg-ink px-1.5 text-[10px] font-medium leading-4 text-ink-text">En cours</span> : null}
               </span>
-              <span className="block truncate text-[12px] text-muted">
-                {t.project.name}
-                {showBusiness ? ` · ${t.business.name}` : ""}
-              </span>
+              {t.project || showBusiness ? (
+                <span className="block truncate text-[12px] text-muted">{[t.project?.name, showBusiness ? t.business.name : null].filter(Boolean).join(" · ")}</span>
+              ) : null}
             </Link>
             {d ? (
               <span className={cn("shrink-0 text-[12px] tabular", d.late ? "font-medium text-danger" : d.soon ? "font-medium text-text" : "text-muted")}>{d.label}</span>

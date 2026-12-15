@@ -21,7 +21,7 @@ export default async function SitesPage({ params }: PageProps<"/b/[slug]/donnees
   if (!sites.length) {
     return (
       <Card>
-        <EmptyState icon={<Globe />} title="Aucun site web" description="Ajoute les adresses dans les réglages du business : elles seront vérifiées toutes les 5 minutes." action={<ButtonLink href={`/reglages/business/${business.slug}`} size="sm">Ajouter</ButtonLink>} />
+        <EmptyState icon={<Globe />} title="Aucun site web" description="Ajoute les adresses dans les réglages du business : elles seront vérifiées toutes les 5 minutes." action={<ButtonLink href={`/b/${business.slug}/reglages`} size="sm">Ajouter</ButtonLink>} />
       </Card>
     );
   }

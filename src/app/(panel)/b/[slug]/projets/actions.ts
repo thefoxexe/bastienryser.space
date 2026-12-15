@@ -29,7 +29,8 @@ const optionalText = (max: number) =>
 
 const refresh = (slug: string) => {
   revalidatePath(`/b/${slug}/projets`, "layout");
-  revalidatePath("/projets");
+  revalidatePath(`/b/${slug}/taches`);
+  revalidatePath(`/b/${slug}`);
   revalidatePath("/");
 };
 
@@ -133,6 +134,30 @@ export async function addTask(_prev: FormState, formData: FormData): Promise<For
   const { error } = await supabase
     .from("project_tasks")
     .insert({ project_id: t.projectId, title: t.title, notes: t.notes, priority: t.priority, due_date: t.dueDate, position: (last?.position ?? 0) + 1 });
+  if (error) return { error: "Ajout impossible." };
+  refresh(t.slug);
+  return { ok: true, nonce: Date.now() };
+}
+
+const freeTask = z.object({
+  businessId: z.string().uuid(),
+  slug: z.string().min(1),
+  title: z.string().trim().min(1, "Écris la tâche.").max(200),
+  priority: z.enum(["low", "normal", "high"]).default("normal"),
+  dueDate: optionalDate,
+});
+
+/** Tâche libre d'un business, sans projet (Cantia : de simples tâches). */
+export async function addFreeTask(_prev: FormState, formData: FormData): Promise<FormState & { nonce?: number }> {
+  await requireAdmin();
+  const parsed = freeTask.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Saisie invalide." };
+  const t = parsed.data;
+  const supabase = await createClient();
+  const { data: last } = await supabase.from("project_tasks").select("position").eq("business_id", t.businessId).is("project_id", null).order("position", { ascending: false }).limit(1).maybeSingle();
+  const { error } = await supabase
+    .from("project_tasks")
+    .insert({ business_id: t.businessId, title: t.title, priority: t.priority, due_date: t.dueDate, position: (last?.position ?? 0) + 1 });
   if (error) return { error: "Ajout impossible." };
   refresh(t.slug);
   return { ok: true, nonce: Date.now() };
