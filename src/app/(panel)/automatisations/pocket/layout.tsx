@@ -5,7 +5,6 @@ const P = "/automatisations/pocket";
 export default function PocketLayout({ children }: LayoutProps<"/automatisations/pocket">) {
   const tabs = [
     { href: P, label: "Enregistrements" },
-    { href: `${P}/horaire`, label: "Horaire" },
     { href: `${P}/notion`, label: "Notion" },
     { href: `${P}/recettes`, label: "Recettes" },
     { href: `${P}/reglages`, label: "Réglages" },

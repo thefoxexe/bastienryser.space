@@ -28,7 +28,10 @@ function setupMessage(st: Setup | undefined) {
   return msg;
 }
 
-const refresh = () => revalidatePath("/automatisations/pocket", "layout");
+const refresh = () => {
+  revalidatePath("/automatisations/pocket", "layout");
+  revalidatePath("/automatisations/ecole", "layout");
+};
 const uuid = z.string().uuid();
 
 function edgeError(res: EdgeResult | null, fallback: string) {

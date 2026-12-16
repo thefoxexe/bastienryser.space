@@ -12,7 +12,7 @@ export const MODELS = {
   mistral: ["mistral-medium-latest", "mistral-small-latest", "mistral-large-latest"],
 } as const;
 
-async function anthropicJson<T>(model: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number): Promise<T> {
+async function anthropicJson<T>(model: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number, timeout = 140_000): Promise<T> {
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) throw new Error("ANTHROPIC_API_KEY absente des secrets Supabase.");
   const parts = typeof content === "string"
@@ -36,7 +36,7 @@ async function anthropicJson<T>(model: string, system: string, content: Content,
       output_config: { effort: "medium", format: { type: "json_schema", schema } },
       messages: [{ role: "user", content: parts }],
     }),
-    signal: AbortSignal.timeout(140_000),
+    signal: AbortSignal.timeout(timeout),
   });
   const data = (await res.json().catch(() => ({}))) as { content?: { type: string; text?: string }[]; error?: { message?: string }; stop_reason?: string };
   if (!res.ok) throw new Error(`Claude : ${data.error?.message ?? `erreur ${res.status}`}`);
@@ -50,7 +50,7 @@ async function anthropicJson<T>(model: string, system: string, content: Content,
   }
 }
 
-async function mistralJson<T>(model: string, key: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number): Promise<T> {
+async function mistralJson<T>(model: string, key: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number, timeout = 140_000): Promise<T> {
   const user = typeof content === "string"
     ? content
     : content.map((c) => (c.type === "text" ? { type: "text", text: c.text } : { type: "image_url", image_url: `data:${c.mediaType};base64,${c.data}` }));
@@ -66,7 +66,7 @@ async function mistralJson<T>(model: string, key: string, system: string, conten
       ],
       response_format: { type: "json_schema", json_schema: { name: "reponse", schema, strict: true } },
     }),
-    signal: AbortSignal.timeout(140_000),
+    signal: AbortSignal.timeout(timeout),
   });
   const data = (await res.json().catch(() => ({}))) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; message?: string; detail?: unknown };
   if (res.status === 401) throw new Error("Clé Mistral refusée.");
@@ -81,8 +81,8 @@ async function mistralJson<T>(model: string, key: string, system: string, conten
   }
 }
 
-function askJson<T>(p: Provider, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number) {
-  return p.kind === "anthropic" ? anthropicJson<T>(p.model, system, content, schema, maxTokens) : mistralJson<T>(p.model, p.key, system, content, schema, maxTokens);
+function askJson<T>(p: Provider, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number, timeout?: number) {
+  return p.kind === "anthropic" ? anthropicJson<T>(p.model, system, content, schema, maxTokens, timeout) : mistralJson<T>(p.model, p.key, system, content, schema, maxTokens, timeout);
 }
 
 export async function mistralTest(key: string) {
@@ -208,23 +208,131 @@ export function writeCourseSummary(p: Provider, course: string, sessions: { date
   return askJson<Sheet>(p, system, user, sheetSchema, 16000);
 }
 
-export function writeSheet(p: Provider, recipe: string, rec: { title: string; where: string; recordedAt: string | null; transcript: string; pocketSummary: string | null }) {
+export type Support = { name: string; text: string };
+
+export function writeSheet(
+  p: Provider,
+  recipe: string,
+  rec: { title: string; where: string; recordedAt: string | null; transcript: string; pocketSummary: string | null; supports?: Support[] },
+) {
+  const supports = rec.supports ?? [];
   const system = [
     "Tu écris des fiches en français (Suisse romande), claires, bien structurées, agréables à relire dans Notion.",
     "Phrases courtes, pas de remplissage. Mets en **gras** les mots essentiels. N'invente jamais rien qui ne soit pas dans l'enregistrement.",
     "Le texte vient d'une transcription automatique : corrige les mots mal transcrits quand le sens est évident.",
+    supports.length
+      ? "Tu reçois aussi les supports du cours (PDF du professeur). La fiche suit ce qui a été dit pendant la séance ; sers-toi des supports pour écrire les formules exactes, les bons termes et les valeurs, et pour compléter ce que l'oral survole. Cite le support entre parenthèses quand une info en vient (ex. « (support : Chapitre 3.pdf) »)."
+      : "",
     `Consignes pour ce type d'enregistrement : ${recipe}`,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
   const user = [
     `Titre provisoire : ${rec.title}`,
     `Rangé dans : ${rec.where}`,
     `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
     rec.pocketSummary ? `Résumé déjà fait par Pocket (à améliorer, pas à recopier) :\n${rec.pocketSummary.slice(0, 8000)}` : "",
+    ...supports.map((d) => `--- Support du cours : ${d.name}\n${d.text}`),
     `Transcription :\n${rec.transcript.slice(0, 400_000)}`,
   ]
     .filter(Boolean)
     .join("\n\n");
   return askJson<Sheet>(p, system, user, sheetSchema, 16_000);
+}
+
+// --- Préparer un examen ------------------------------------------------------------------------
+
+export type ExamKind = "resume" | "formulaire" | "questions";
+
+export type ExamSheet = {
+  title: string;
+  intro: string;
+  sections: { heading: string; points: string[]; formulas: { name: string; latex: string; meaning: string }[] }[];
+  terms: { term: string; definition: string }[];
+  questions: { question: string; answer: string }[];
+};
+
+const examSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "intro", "sections", "terms", "questions"],
+  properties: {
+    title: { type: "string" },
+    intro: { type: "string", description: "Deux ou trois phrases : ce que couvre la page et comment s'en servir." },
+    sections: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["heading", "points", "formulas"],
+        properties: {
+          heading: { type: "string" },
+          points: { type: "array", items: { type: "string" } },
+          formulas: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "latex", "meaning"],
+              properties: {
+                name: { type: "string", description: "Nom de la formule." },
+                latex: { type: "string", description: "La formule en LaTeX, sans $ autour." },
+                meaning: { type: "string", description: "Les variables, leurs unités, et quand l'utiliser." },
+              },
+            },
+          },
+        },
+      },
+    },
+    terms: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["term", "definition"], properties: { term: { type: "string" }, definition: { type: "string" } } },
+    },
+    questions: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["question", "answer"], properties: { question: { type: "string" }, answer: { type: "string" } } },
+    },
+  },
+};
+
+const EXAM_BRIEF: Record<ExamKind, string> = {
+  resume:
+    "Écris le résumé d'examen : toute la matière à connaître, regroupée par notion dans l'ordre logique du cours, avec les formules clés (en LaTeX) et les définitions exactes. 5 à 10 questions d'entraînement avec leur réponse à la fin.",
+  formulaire:
+    "Écris le formulaire d'examen : toutes les formules du cours, regroupées par thème, chacune en LaTeX avec ses variables, leurs unités et quand l'utiliser. Les « points » se limitent aux hypothèses, valeurs usuelles et pièges. Pas de questions.",
+  questions:
+    "Écris 20 à 30 questions d'entraînement du niveau de l'examen (théorie et petits exercices chiffrés), chacune avec une réponse rédigée et la démarche. Les sections se limitent à un rappel très court des notions testées.",
+};
+
+export function writeExam(
+  p: Provider,
+  rec: { course: string; kind: ExamKind; focus: string | null; sessions: { date: string; sheet: Sheet }[]; docs: Support[] },
+) {
+  const system = [
+    "Tu prépares les examens de Bastien, étudiant ingénieur en génie civil (HEPIA, Genève), en français.",
+    "Sources : ses fiches de séance (ce qui a été dit en cours) et les supports du professeur (PDF). N'invente rien qui ne soit pas dans ces sources ;",
+    "si une source se contredit, suis le support du professeur. Phrases courtes, **gras** sur l'essentiel, formules en LaTeX valide.",
+    EXAM_BRIEF[rec.kind],
+  ].join("\n");
+  const user = [
+    `Cours : ${rec.course}`,
+    rec.focus ? `À cibler en priorité : ${rec.focus}` : "",
+    ...rec.sessions.map(({ date, sheet }) =>
+      [
+        `--- Séance du ${date} : ${sheet.title}`,
+        sheet.summary,
+        ...sheet.sections.map((x) => `${x.heading}\n${x.points.map((pt) => `- ${pt}`).join("\n")}`),
+        sheet.terms.length ? `Définitions :\n${sheet.terms.map((t) => `- ${t.term} : ${t.definition}`).join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+    ...rec.docs.map((d) => `--- Support : ${d.name}\n${d.text}`),
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 600_000);
+  return askJson<ExamSheet>(p, system, user, examSchema, 16_000, 380_000);
 }
 
 // --- Horaire depuis une photo ou un PDF -------------------------------------------------------

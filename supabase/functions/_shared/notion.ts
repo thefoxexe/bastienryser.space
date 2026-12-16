@@ -95,6 +95,8 @@ export const todo = (t: string, checked = false) => block("to_do", t, { checked 
 export const callout = (t: string) => block("callout", t, { icon: { type: "emoji", emoji: "💡" }, color: "gray_background" });
 export const divider = () => ({ object: "block", type: "divider", divider: {} });
 export const code = (t: string, language = "mermaid") => ({ object: "block", type: "code", code: { rich_text: rich(t), language } });
+/** Formule en LaTeX (bloc « équation » de Notion). */
+export const equation = (latex: string) => ({ object: "block", type: "equation", equation: { expression: latex.slice(0, 1000) } });
 export const toggle = (t: string, children: Obj[]) => ({ object: "block", type: "toggle", toggle: { rich_text: rich(t), children: children.slice(0, 100) } });
 
 /** Un long texte en paragraphes (un bloc par tranche de ~1800 caractères, coupée en fin de ligne). */

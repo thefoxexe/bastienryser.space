@@ -3,12 +3,16 @@
 // - Webhook Pocket (?hook=<jeton>, signature X-HeyPocket-Signature vérifiée) : traitement dès que la transcription est prête.
 // - Admin (panel) : connexion des clés (testées puis rangées dans Vault), lancer maintenant, simuler un enregistrement,
 //   retraiter, chercher et créer des pages Notion, lire un horaire depuis une photo ou un PDF.
-// Les clés Pocket, Notion et Mistral ne quittent jamais cette fonction.
+// - École : jeton Cyberlearn (Moodle), liste des cours et des fichiers la nuit, téléchargement et lecture des PDF
+//   par petits paquets, supports joints aux fiches de cours, préparations d'examen écrites dans Notion.
+// Les clés Pocket, Notion, Mistral et Cyberlearn ne quittent jamais cette fonction.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
-import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage, childPages, appendBlocks, clearPage } from "../_shared/notion.ts";
+import { bullet, callout, code, createPage, divider, equation, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage, childPages, appendBlocks, clearPage } from "../_shared/notion.ts";
+import { MoodleError, parseMoodleToken, siteInfo } from "../_shared/moodle.ts";
+import { allSupports, cyberlearnList, downloadPending, supportsFor } from "../_shared/school.ts";
 import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
-import { classify, type Context, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, writeCourseSummary, writeSheet } from "../_shared/pocket-ai.ts";
+import { classify, type Context, type ExamKind, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, type Support, writeCourseSummary, writeExam, writeSheet } from "../_shared/pocket-ai.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, heartbeat, isAdminRequest, isCronRequest, json, readToken, storeToken } from "../_shared/supabase.ts";
 
@@ -28,6 +32,9 @@ type Settings = {
   notion_branches_page_id: string | null;
   webhook_token: string;
   last_polled_at: string | null;
+  cyberlearn_token_ref: string | null;
+  cyberlearn_user_id: number | null;
+  cyberlearn_synced_at: string | null;
 };
 
 type Row = {
@@ -63,7 +70,7 @@ async function provider(db: SupabaseClient, s: Settings): Promise<Provider> {
     if (!key) throw new Error("Mistral choisi, mais aucune clé Mistral n'est enregistrée.");
     return { kind: "mistral", model: (MODELS.mistral as readonly string[]).includes(s.ai_model) ? s.ai_model : "mistral-medium-latest", key };
   }
-  return { kind: "anthropic", model: (MODELS.anthropic as readonly string[]).includes(s.ai_model) ? s.ai_model : "claude-opus-5-5" };
+  return { kind: "anthropic", model: (MODELS.anthropic as readonly string[]).includes(s.ai_model) ? s.ai_model : "claude-sonnet-5-5" };
 }
 
 // --- Récupération chez Pocket ------------------------------------------------------------------
@@ -164,7 +171,7 @@ async function context(db: SupabaseClient): Promise<Context & { bySlug: Map<stri
 
 // --- Traitement --------------------------------------------------------------------------------
 
-function sheetBlocks(sheet: Sheet, row: Row, where: string) {
+function sheetBlocks(sheet: Sheet, row: Row, where: string, supports: Support[] = []) {
   const blocks: Record<string, unknown>[] = [callout(sheet.summary)];
   if (sheet.decisions.length) blocks.push(h2("Décisions"), ...sheet.decisions.map(bullet));
   for (const s of sheet.sections) blocks.push(h2(s.heading), ...s.points.map(bullet));
@@ -176,7 +183,8 @@ function sheetBlocks(sheet: Sheet, row: Row, where: string) {
     ? new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(row.recorded_at))
     : "date inconnue";
   const length = row.duration_s ? ` · ${Math.round(row.duration_s / 60)} min` : "";
-  blocks.push(divider(), para(`Enregistré ${when}${length} · ${where} · fiche écrite depuis le panel`));
+  const from = supports.length ? ` · supports : ${supports.map((d) => d.name).join(", ")}` : "";
+  blocks.push(divider(), para(`Enregistré ${when}${length} · ${where}${from}`));
   if (row.transcript) blocks.push(toggle("Retranscription complète", longText(row.transcript)));
   return blocks;
 }
@@ -265,19 +273,22 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
 
   // 3. La fiche.
   const { data: recipe } = await db.from("pocket_recipes").select("instructions").eq("kind", kind).maybeSingle();
+  // Un cours : les PDF du prof les plus proches de la séance partent avec la transcription.
+  const supports = kind === "cours" && courseId ? await supportsFor(db, courseId, text).catch(() => []) : [];
   const sheet = await writeSheet(ai, (recipe?.instructions as string) ?? "Résumé clair et structuré.", {
     title: title ?? LABEL[kind],
     where,
     recordedAt: row.recorded_at,
     transcript: text,
     pocketSummary: row.transcript ? row.pocket_summary : null,
+    supports,
   });
 
   // 4. Notion (si branché).
   let notion: { id: string; url: string } | null = null;
   if (token && target) {
     const day = row.recorded_at ? new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "short" }).format(new Date(row.recorded_at)) : null;
-    const page = await createPage(token, target, `${day ? `${day} · ` : ""}${sheet.title}`, sheetBlocks(sheet, { ...row, kind, course_id: courseId, business_id: businessId }, where));
+    const page = await createPage(token, target, `${day ? `${day} · ` : ""}${sheet.title}`, sheetBlocks(sheet, { ...row, kind, course_id: courseId, business_id: businessId }, where, supports));
     notion = { id: page.id, url: page.url };
   }
 
@@ -493,6 +504,90 @@ async function notionSetup(db: SupabaseClient, s: Settings) {
   return { skipped: false, courses, businesses, created: folders.created, linked: folders.linked, seen: pages.length, sample, hasCoursesPage: !!s.notion_courses_page_id };
 }
 
+// --- École ---------------------------------------------------------------------------------------
+
+/** Cyberlearn : la liste des cours et fichiers une fois par nuit (ou tout de suite si demandé), puis les PDF par paquets. */
+async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; seconds?: number } = {}) {
+  const token = await readToken(db, s.cyberlearn_token_ref);
+  const deadline = Date.now() + (opts.seconds ?? 60) * 1000;
+  let found = 0;
+  if (token && s.cyberlearn_user_id) {
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+    const stale = !s.cyberlearn_synced_at || Date.now() - new Date(s.cyberlearn_synced_at).getTime() > 20 * 3600_000;
+    if (opts.list || (stale && hour >= 2 && hour < 6)) {
+      try {
+        found = (await cyberlearnList(db, token, s.cyberlearn_user_id)).found;
+        await db.from("pocket_settings").update({ cyberlearn_synced_at: new Date().toISOString(), cyberlearn_error: null }).eq("id", true);
+      } catch (e) {
+        await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+        if (e instanceof MoodleError && e.code === "invalidtoken") {
+          await sendAll(db, { title: "École : Cyberlearn déconnecté", body: "Le jeton Cyberlearn ne marche plus : reconnecte-toi dans École → Cyberlearn.", url: "/automatisations/ecole/cyberlearn", tag: "cyberlearn" }).catch(() => {});
+        }
+      }
+    }
+  }
+  let read = 0;
+  try {
+    read = await downloadPending(db, token, deadline);
+  } catch (e) {
+    await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+  }
+  // Une préparation coupée net (délai dépassé) est marquée en erreur après 15 minutes.
+  await db
+    .from("exam_preps")
+    .update({ status: "error", error: "Trop long pour une seule passe : relance-la avec un sujet plus ciblé.", updated_at: new Date().toISOString() })
+    .eq("status", "processing")
+    .lt("updated_at", new Date(Date.now() - 15 * 60_000).toISOString());
+  return { found, read };
+}
+
+const EXAM_TITLE: Record<ExamKind, string> = { resume: "Résumé d'examen", formulaire: "Formulaire", questions: "Questions d'entraînement" };
+
+/** Une préparation d'examen : toutes les fiches du cours et ses supports, une page Notion sous la page du cours. */
+async function processExam(db: SupabaseClient, id: string) {
+  const { data: prep } = await db.from("exam_preps").select("id, course_id, kind, focus").eq("id", id).maybeSingle();
+  if (!prep) return;
+  await db.from("exam_preps").update({ status: "processing", error: null, updated_at: new Date().toISOString() }).eq("id", id);
+  try {
+    const s = await settings(db);
+    const { data: course } = await db.from("courses").select("name, notion_page_id").eq("id", prep.course_id).maybeSingle();
+    if (!course) throw new Error("Cours introuvable.");
+    const token = await readToken(db, s.notion_key_ref);
+    if (!token || !course.notion_page_id) throw new Error("Ce cours n'a pas de page Notion : synchronise l'horaire d'abord.");
+    const { data: rows } = await db
+      .from("pocket_recordings")
+      .select("recorded_at, created_at, result")
+      .eq("course_id", prep.course_id)
+      .eq("status", "done")
+      .not("result", "is", null)
+      .order("recorded_at", { ascending: true });
+    const day = (iso: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long" }).format(new Date(iso));
+    const sessions = ((rows ?? []) as { recorded_at: string | null; created_at: string; result: Sheet }[]).map((r) => ({ date: day(r.recorded_at ?? r.created_at), sheet: r.result }));
+    const docs = await allSupports(db, prep.course_id as string);
+    if (!sessions.length && !docs.length) throw new Error("Rien à réviser pour ce cours : aucune fiche de séance ni aucun support lu.");
+    const kind = prep.kind as ExamKind;
+    const exam = await writeExam(await provider(db, s), { course: course.name as string, kind, focus: (prep.focus as string | null) ?? null, sessions, docs });
+
+    const blocks: Record<string, unknown>[] = [callout(exam.intro)];
+    for (const sec of exam.sections) {
+      blocks.push(h2(sec.heading), ...sec.points.map(bullet));
+      for (const f of sec.formulas) blocks.push(para(`**${f.name}**`), equation(f.latex), para(f.meaning));
+    }
+    if (exam.terms.length) blocks.push(h2("Définitions"), ...exam.terms.map((t) => bullet(`**${t.term}** : ${t.definition}`)));
+    if (exam.questions.length) blocks.push(h2("Questions"), ...exam.questions.map((q) => toggle(q.question, longText(q.answer))));
+    const today = new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" }).format(new Date());
+    blocks.push(
+      divider(),
+      para(`Préparé le ${today} à partir de ${sessions.length} séance${sessions.length > 1 ? "s" : ""} et ${docs.length} support${docs.length > 1 ? "s" : ""}${docs.length ? ` (${docs.map((d) => d.name).join(", ")})` : ""}.`),
+    );
+    const page = await createPage(token, course.notion_page_id as string, `${EXAM_TITLE[kind]}${prep.focus ? ` · ${String(prep.focus).slice(0, 60)}` : ""}`, blocks);
+    await db.from("exam_preps").update({ status: "done", notion_url: page.url, updated_at: new Date().toISOString() }).eq("id", id);
+    await sendAll(db, { title: `École · ${EXAM_TITLE[kind]}`, body: `${course.name} : prêt dans Notion.`, url: page.url, tag: `exam-${id}` }).catch(() => {});
+  } catch (e) {
+    await db.from("exam_preps").update({ status: "error", error: (e instanceof Error ? e.message : String(e)).slice(0, 500), updated_at: new Date().toISOString() }).eq("id", id);
+  }
+}
+
 async function run(db: SupabaseClient, force = false) {
   try {
     const s = await settings(db);
@@ -504,7 +599,8 @@ async function run(db: SupabaseClient, force = false) {
       await db.from("pocket_settings").update({ last_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
     }
     const done = await processQueue(db);
-    await heartbeat(db, "pocket", true, `${polled.found} nouveau${polled.found > 1 ? "x" : ""}, ${done} rangé${done > 1 ? "s" : ""}`);
+    const docs = await school(db, s).catch(() => ({ found: 0, read: 0 }));
+    await heartbeat(db, "pocket", true, `${polled.found} nouveau${polled.found > 1 ? "x" : ""}, ${done} rangé${done > 1 ? "s" : ""}, ${docs.read} support${docs.read > 1 ? "s" : ""} lu${docs.read > 1 ? "s" : ""}`);
   } catch (e) {
     await heartbeat(db, "pocket", false, e instanceof Error ? e.message : String(e));
   }
@@ -592,6 +688,38 @@ Deno.serve(async (req) => {
         if (key.length < 10) return json({ ok: false, error: "Clé Mistral invalide." });
         await mistralTest(key);
         await connectKey(db, "mistral_key_ref", key, "mistral");
+        return json({ ok: true });
+      }
+      case "connect_cyberlearn": {
+        const token = parseMoodleToken(String(body.key ?? ""));
+        if (!token) return json({ ok: false, error: "Je ne trouve pas de jeton là-dedans : colle le lien complet « moodlemobile://token=… »." });
+        const me = await siteInfo(token);
+        const s = await settings(db);
+        const ref = await storeToken(db, token, "pocket:cyberlearn", s.cyberlearn_token_ref);
+        await db.from("pocket_settings").update({ cyberlearn_token_ref: ref, cyberlearn_user_id: me.userId, cyberlearn_error: null, updated_at: new Date().toISOString() }).eq("id", true);
+        const list = await cyberlearnList(db, token, me.userId);
+        await db.from("pocket_settings").update({ cyberlearn_synced_at: new Date().toISOString() }).eq("id", true);
+        later(school(db, await settings(db), { seconds: 120 }));
+        return json({ ok: true, name: me.name, ...list });
+      }
+      case "cyberlearn_sync": {
+        const s = await settings(db);
+        if (!s.cyberlearn_token_ref) return json({ ok: false, error: "Cyberlearn n'est pas encore connecté." });
+        const token = await readToken(db, s.cyberlearn_token_ref);
+        if (!token || !s.cyberlearn_user_id) return json({ ok: false, error: "Cyberlearn n'est pas encore connecté." });
+        const list = await cyberlearnList(db, token, s.cyberlearn_user_id);
+        await db.from("pocket_settings").update({ cyberlearn_synced_at: new Date().toISOString(), cyberlearn_error: null }).eq("id", true);
+        later(school(db, await settings(db), { seconds: 120 }));
+        return json({ ok: true, ...list });
+      }
+      case "school_read": {
+        // Un dépôt ou une relecture : les fichiers en attente sont lus tout de suite.
+        later(school(db, await settings(db), { seconds: 120 }));
+        return json({ ok: true });
+      }
+      case "exam": {
+        const id = String(body.id ?? "");
+        later(processExam(db, id));
         return json({ ok: true });
       }
       case "status": {
