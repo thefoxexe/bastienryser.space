@@ -46,7 +46,7 @@ export default async function PocketPage() {
           description={
             ready
               ? settings.enabled
-                ? `Relevé toutes les 15 minutes${settings.last_polled_at ? `, dernier passage ${new Date(settings.last_polled_at).toLocaleTimeString("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" })}` : ""}. Chaque enregistrement devient une fiche dans Notion.`
+                ? `Relevé tout seul après chaque cours de ton horaire ; le reste avec « Lancer maintenant »${settings.last_polled_at ? `, dernier passage ${new Date(settings.last_polled_at).toLocaleTimeString("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" })}` : ""}. Chaque enregistrement devient une fiche dans Notion.`
                 : "Relevé automatique en pause (Réglages)."
               : "Il manque des clés : connecte Pocket et Notion dans les réglages."
           }

@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
 import { bullet, callout, code, createPage, divider, equation, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage, childPages, appendBlocks, clearPage } from "../_shared/notion.ts";
 import { MoodleError, parseMoodleToken, siteInfo } from "../_shared/moodle.ts";
-import { allSupports, cyberlearnList, downloadPending, supportsFor } from "../_shared/school.ts";
+import { allSupports, cyberlearnList, downloadPending, normsFor, scanBranch, supportsFor } from "../_shared/school.ts";
 import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
 import { classify, type Context, type ExamKind, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, type Support, writeCourseSummary, writeExam, writeSheet } from "../_shared/pocket-ai.ts";
 import { sendAll } from "../_shared/push.ts";
@@ -276,7 +276,9 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   // Un cours : les PDF du prof les plus proches de la séance partent avec la transcription.
   // Les PDF de CE cours sont lus maintenant (45 secondes au plus, les plus récents d'abord), pas avant.
   if (kind === "cours" && courseId) await readCourse(db, s, courseId, 45).catch((e) => console.error("supports", e));
-  const supports = kind === "cours" && courseId ? await supportsFor(db, courseId, text).catch(() => []) : [];
+  // Plus les pages des normes (SIA…) qui parlent de la même chose.
+  const supports =
+    kind === "cours" && courseId ? [...(await supportsFor(db, courseId, text).catch(() => [])), ...(await normsFor(db, text.slice(0, 60_000)).catch(() => []))] : [];
   const sheet = await writeSheet(ai, (recipe?.instructions as string) ?? "Résumé clair et structuré.", {
     title: title ?? LABEL[kind],
     where,
@@ -508,23 +510,24 @@ async function notionSetup(db: SupabaseClient, s: Settings) {
 
 // --- École ---------------------------------------------------------------------------------------
 
-/** Cyberlearn : la liste des cours et fichiers une fois par nuit (ou tout de suite si demandé), puis les PDF par paquets. */
+/**
+ * Cyberlearn, au rythme de l'horaire : au milieu de chaque cours, l'app regarde les fichiers de CETTE branche
+ * (les profs déposent souvent juste avant ou pendant le cours). Rien n'est lu ici : les PDF le sont quand
+ * l'enregistrement de la séance arrive. La liste complète des cours ne se refait qu'à la demande.
+ */
 async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; seconds?: number } = {}) {
   const token = await readToken(db, s.cyberlearn_token_ref);
   const deadline = Date.now() + (opts.seconds ?? 60) * 1000;
   let found = 0;
   if (token && s.cyberlearn_user_id) {
-    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(new Date()));
-    const stale = !s.cyberlearn_synced_at || Date.now() - new Date(s.cyberlearn_synced_at).getTime() > 20 * 3600_000;
-    if (opts.list || (stale && hour >= 2 && hour < 6)) {
-      try {
-        found = (await cyberlearnList(db, token, s.cyberlearn_user_id)).found;
-        await db.from("pocket_settings").update({ cyberlearn_synced_at: new Date().toISOString(), cyberlearn_error: null }).eq("id", true);
-      } catch (e) {
-        await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
-        if (e instanceof MoodleError && e.code === "invalidtoken") {
-          await sendAll(db, { title: "École : Cyberlearn déconnecté", body: "Le jeton Cyberlearn ne marche plus : reconnecte-toi dans École → Cyberlearn.", url: "/automatisations/ecole/cyberlearn", tag: "cyberlearn" }).catch(() => {});
-        }
+    try {
+      if (opts.list) found += (await cyberlearnList(db, token, s.cyberlearn_user_id)).found;
+      found += await midCourseScan(db, token);
+      await db.from("pocket_settings").update({ cyberlearn_error: null }).eq("id", true);
+    } catch (e) {
+      await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+      if (e instanceof MoodleError && e.code === "invalidtoken") {
+        await sendAll(db, { title: "École : Cyberlearn déconnecté", body: "Le jeton Cyberlearn ne marche plus : reconnecte-toi dans École → Cyberlearn.", url: "/automatisations/ecole/cyberlearn", tag: "cyberlearn" }).catch(() => {});
       }
     }
   }
@@ -544,11 +547,30 @@ async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; s
   return { found, read };
 }
 
-/** Lit les supports en attente d'une branche, dans le temps donné. */
-async function readCourse(db: SupabaseClient, s: Settings, courseId: string, seconds: number) {
+/** Les cours en train de se dérouler, passé leur moitié : leur branche est regardée une fois par séance. */
+async function midCourseScan(db: SupabaseClient, token: string) {
+  const { weekday, minutes } = zurichParts(new Date().toISOString());
+  const { data } = await db.from("schedule_slots").select("course_id, starts, ends").eq("weekday", weekday);
+  let found = 0;
+  for (const slot of (data ?? []) as { course_id: string; starts: string; ends: string }[]) {
+    const start = toMin(slot.starts);
+    const end = toMin(slot.ends);
+    if (minutes < start + (end - start) / 2 || minutes > end + 15) continue;
+    // Déjà regardée depuis le début de cette séance ?
+    const since = new Date(Date.now() - (minutes - start) * 60_000).toISOString();
+    const { data: links } = await db.from("cyberlearn_courses").select("id, scanned_at").eq("course_id", slot.course_id).eq("ignored", false);
+    if (!links?.length || links.every((l) => l.scanned_at && (l.scanned_at as string) >= since)) continue;
+    found += await scanBranch(db, token, slot.course_id);
+  }
+  return found;
+}
+
+/** Regarde la branche sur Cyberlearn (un fichier déposé à l'instant compte), puis lit ses supports en attente. */
+async function readCourse(db: SupabaseClient, s: Settings, courseId: string, seconds: number, ids?: string[] | null) {
   const token = await readToken(db, s.cyberlearn_token_ref);
+  if (token && !ids?.length) await scanBranch(db, token, courseId).catch((e) => console.error("cyberlearn", e));
   try {
-    return await downloadPending(db, token, Date.now() + seconds * 1000, { courseId, limit: 40 });
+    return await downloadPending(db, token, Date.now() + seconds * 1000, ids?.length ? { ids, limit: 40 } : { courseId, limit: 40 });
   } catch (e) {
     await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
     return 0;
@@ -559,7 +581,7 @@ const EXAM_TITLE: Record<ExamKind, string> = { resume: "Résumé d'examen", form
 
 /** Une préparation d'examen : toutes les fiches du cours et ses supports, une page Notion sous la page du cours. */
 async function processExam(db: SupabaseClient, id: string) {
-  const { data: prep } = await db.from("exam_preps").select("id, course_id, kind, focus").eq("id", id).maybeSingle();
+  const { data: prep } = await db.from("exam_preps").select("id, course_id, kind, focus, doc_ids").eq("id", id).maybeSingle();
   if (!prep) return;
   await db.from("exam_preps").update({ status: "processing", error: null, updated_at: new Date().toISOString() }).eq("id", id);
   try {
@@ -577,8 +599,13 @@ async function processExam(db: SupabaseClient, id: string) {
       .order("recorded_at", { ascending: true });
     const day = (iso: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long" }).format(new Date(iso));
     const sessions = ((rows ?? []) as { recorded_at: string | null; created_at: string; result: Sheet }[]).map((r) => ({ date: day(r.recorded_at ?? r.created_at), sheet: r.result }));
-    await readCourse(db, s, prep.course_id as string, 60);
-    const docs = await allSupports(db, prep.course_id as string);
+    const ids = (prep.doc_ids as string[] | null) ?? null;
+    await readCourse(db, s, prep.course_id as string, 60, ids);
+    const own = await allSupports(db, prep.course_id as string, 400_000, ids);
+    // Les normes utiles : cherchées d'après la matière (fiches de séance, sujet ciblé, titres des supports).
+    const subject = [prep.focus ?? "", course.name, ...sessions.map((x) => [x.sheet.title, x.sheet.summary, ...x.sheet.sections.flatMap((sec) => [sec.heading, ...sec.points])].join(" ")), ...own.map((d) => d.text.slice(0, 20_000))].join(" ");
+    const docs = [...own, ...(await normsFor(db, subject.slice(0, 200_000), 80_000).catch(() => []))];
+    if (ids?.length && !own.length) throw new Error("Aucun des PDF choisis n'a pu être lu (scanné, trop lourd ou pas un PDF).");
     if (!sessions.length && !docs.length) throw new Error("Rien à réviser pour ce cours : aucune fiche de séance ni aucun support lu.");
     const kind = prep.kind as ExamKind;
     const exam = await writeExam(await provider(db, s), { course: course.name as string, kind, focus: (prep.focus as string | null) ?? null, sessions, docs });
@@ -603,13 +630,23 @@ async function processExam(db: SupabaseClient, id: string) {
   }
 }
 
+/**
+ * Juste après un cours de l'horaire (de la fin du cours à 2 heures après) : c'est là que la retranscription
+ * de la séance arrive chez Pocket. En dehors, rien n'est relevé tout seul : « Lancer maintenant » s'en charge.
+ */
+async function afterCourse(db: SupabaseClient) {
+  const { weekday, minutes } = zurichParts(new Date().toISOString());
+  const { data } = await db.from("schedule_slots").select("ends").eq("weekday", weekday);
+  return (data ?? []).some((x) => minutes >= toMin(x.ends as string) && minutes <= toMin(x.ends as string) + 120);
+}
+
 async function run(db: SupabaseClient, force = false) {
   try {
     const s = await settings(db);
     if (!s.enabled && !force) return;
     let polled = { polled: false, found: 0 };
     try {
-      polled = await poll(db, s);
+      if (force || (await afterCourse(db))) polled = await poll(db, s);
     } catch (e) {
       await db.from("pocket_settings").update({ last_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
     }

@@ -71,13 +71,18 @@ export async function mapCyberlearn(id: number, value: string): Promise<FormStat
 // Dépôt de PDF : envoi direct vers le stockage privé, puis lecture par l'Edge Function.
 // ---------------------------------------------------------------------------
 
+/** Où va un fichier déposé : une branche (son id) ou l'étagère commune « normes ». */
+const NORMES = "normes";
+const destination = (to: string) => (to === NORMES ? { course_id: null, shelf: NORMES, folder: "normes" } : uuid.safeParse(to).success ? { course_id: to, shelf: null, folder: `depot/${to}` } : null);
+
 export async function prepareDocUpload(input: { courseId: string; name: string; size: number }) {
   await requireAdmin();
-  if (!uuid.safeParse(input.courseId).success) return { error: "Choisis une branche." } as const;
+  const dest = destination(input.courseId);
+  if (!dest) return { error: "Choisis une branche." } as const;
   if (!/\.(pdf|txt|md)$/i.test(input.name)) return { error: `${input.name} : seulement des PDF (ou du texte).` } as const;
   if (input.size > MAX_DOC) return { error: `${input.name} : trop lourd (40 Mo max).` } as const;
   const ext = (input.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] ?? "pdf").toLowerCase();
-  const path = `depot/${input.courseId}/${randomUUID()}.${ext}`;
+  const path = `${dest.folder}/${randomUUID()}.${ext}`;
   const supabase = await createClient();
   const { data, error } = await supabase.storage.from("course-docs").createSignedUploadUrl(path);
   if (error || !data) return { error: "Impossible de préparer l'envoi. La migration « school » est-elle appliquée ?" } as const;
@@ -86,10 +91,12 @@ export async function prepareDocUpload(input: { courseId: string; name: string; 
 
 export async function recordDoc(input: { courseId: string; path: string; name: string; size: number; mime: string }): Promise<FormState> {
   await requireAdmin();
-  if (!uuid.safeParse(input.courseId).success || !input.path.startsWith(`depot/${input.courseId}/`)) return { error: "Fichier invalide." };
+  const dest = destination(input.courseId);
+  if (!dest || !input.path.startsWith(`${dest.folder}/`)) return { error: "Fichier invalide." };
   const supabase = await createClient();
   const { error } = await supabase.from("course_documents").insert({
-    course_id: input.courseId,
+    course_id: dest.course_id,
+    shelf: dest.shelf,
     source: "depot",
     filename: input.name.slice(0, 300),
     size: input.size,
@@ -148,25 +155,6 @@ const examSchema = z.object({
   focus: z.string().trim().max(300).optional(),
 });
 
-export async function prepareExam(_prev: FormState, formData: FormData): Promise<FormState> {
-  await requireAdmin();
-  const parsed = examSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: "Choisis un type de préparation." };
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("exam_preps")
-    .insert({ course_id: parsed.data.course, kind: parsed.data.kind, focus: parsed.data.focus || null })
-    .select("id")
-    .single();
-  if (error || !data) return { error: "Enregistrement impossible. La migration « school » est-elle appliquée ?" };
-  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "exam", id: data.id });
-  if (!res?.ok) {
-    await supabase.from("exam_preps").update({ status: "error", error: edgeError(res, "Lancement impossible.") }).eq("id", data.id);
-    return { error: edgeError(res, "Lancement impossible.") };
-  }
-  refresh();
-  return { ok: true, nonce: Date.now(), message: "C'est parti : ça prend 2 à 5 minutes. Tu reçois une notification quand la page est dans Notion." };
-}
 
 // ---------------------------------------------------------------------------
 // Explorateur : ouvrir, déplacer, retirer.
@@ -187,12 +175,16 @@ export async function openDoc(id: string): Promise<{ url?: string; error?: strin
   return { error: "Ce fichier n'est pas encore téléchargé." };
 }
 
-/** Déplace des fichiers dans une autre branche (null : « Sans branche »). */
-export async function moveDocs(ids: string[], courseId: string | null): Promise<FormState> {
+/** Déplace des fichiers dans une autre branche, dans « Normes » (« normes »), ou nulle part (null : « Sans branche »). */
+export async function moveDocs(ids: string[], to: string | null): Promise<FormState> {
   await requireAdmin();
-  if (!ids.length || ids.some((i) => !uuid.safeParse(i).success) || (courseId && !uuid.safeParse(courseId).success)) return { error: "Déplacement invalide." };
+  const dest = to === null ? { course_id: null, shelf: null } : destination(to);
+  if (!ids.length || ids.some((i) => !uuid.safeParse(i).success) || !dest) return { error: "Déplacement invalide." };
   const supabase = await createClient();
-  const { error } = await supabase.from("course_documents").update({ course_id: courseId, updated_at: new Date().toISOString() }).in("id", ids.slice(0, 500));
+  const { error } = await supabase
+    .from("course_documents")
+    .update({ course_id: dest.course_id, shelf: dest.shelf, updated_at: new Date().toISOString() })
+    .in("id", ids.slice(0, 500));
   if (error) return { error: "Déplacement impossible." };
   refresh();
   return { ok: true };
@@ -205,4 +197,25 @@ export async function deleteDocs(ids: string[]): Promise<FormState> {
     if (res.error) return res;
   }
   return { ok: true };
+}
+
+/** Préparer un examen depuis l'explorateur : sujet facultatif, et des PDF précis si tu en choisis. */
+export async function startExam(input: { courseId: string; kind: string; focus: string; docIds: string[] }): Promise<FormState> {
+  await requireAdmin();
+  const parsed = examSchema.safeParse({ course: input.courseId, kind: input.kind, focus: input.focus });
+  if (!parsed.success || input.docIds.some((i) => !uuid.safeParse(i).success)) return { error: "Préparation invalide." };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("exam_preps")
+    .insert({ course_id: parsed.data.course, kind: parsed.data.kind, focus: parsed.data.focus || null, doc_ids: input.docIds.length ? input.docIds.slice(0, 200) : null })
+    .select("id")
+    .single();
+  if (error || !data) return { error: "Enregistrement impossible." };
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "exam", id: data.id });
+  if (!res?.ok) {
+    await supabase.from("exam_preps").update({ status: "error", error: edgeError(res, "Lancement impossible.") }).eq("id", data.id);
+    return { error: edgeError(res, "Lancement impossible.") };
+  }
+  refresh();
+  return { ok: true, message: "C'est parti : 2 à 5 minutes. Tu reçois une notification quand la page est dans Notion." };
 }

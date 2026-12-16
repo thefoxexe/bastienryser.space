@@ -2297,6 +2297,16 @@ create policy course_docs_storage_delete on storage.objects for delete to authen
   using (bucket_id = 'course-docs' and (select public.is_admin()));
 
 -- ===========================================================================
+-- 20261025004900_exam_docs.sql
+-- ===========================================================================
+-- École : une préparation d'examen peut porter sur des PDF choisis (sinon : tous les supports de la branche).
+alter table public.exam_preps add column if not exists doc_ids uuid[];
+-- Dernier coup d'œil aux fichiers d'un cours Cyberlearn (fait au milieu de chaque cours de l'horaire).
+alter table public.cyberlearn_courses add column if not exists scanned_at timestamptz;
+-- Étagère commune hors branches : « normes » (SIA…), consultée pour toutes les fiches et préparations d'examen.
+alter table public.course_documents add column if not exists shelf text check (shelf in ('normes'));
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2352,7 +2362,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025004500', 'pocket_courses_parent'),
   ('20261025004600', 'pocket_notion_by_app'),
   ('20261025004700', 'pocket_branches_summary'),
-  ('20261025004800', 'school')
+  ('20261025004800', 'school'),
+  ('20261025004900', 'exam_docs')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

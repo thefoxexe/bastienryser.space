@@ -210,6 +210,10 @@ export function writeCourseSummary(p: Provider, course: string, sessions: { date
 
 export type Support = { name: string; text: string };
 
+/** Les extraits de normes suisses (SIA…) arrivent comme supports nommés « Norme … ». */
+const NORMS =
+  "Les supports dont le nom commence par « Norme » sont des extraits de normes suisses (SIA, etc.). Pour un calcul, une vérification, un coefficient ou une valeur limite, appuie-toi sur eux et cite la norme, l'article ou la page (ex. « SIA 262, 4.3.2 »). Ne cite jamais une norme qui n'est pas dans les supports.";
+
 export function writeSheet(
   p: Provider,
   recipe: string,
@@ -223,6 +227,7 @@ export function writeSheet(
     supports.length
       ? "Tu reçois aussi les supports du cours (PDF du professeur). La fiche suit ce qui a été dit pendant la séance ; sers-toi des supports pour écrire les formules exactes, les bons termes et les valeurs, et pour compléter ce que l'oral survole. Cite le support entre parenthèses quand une info en vient (ex. « (support : Chapitre 3.pdf) »)."
       : "",
+    NORMS,
     `Consignes pour ce type d'enregistrement : ${recipe}`,
   ]
     .filter(Boolean)
@@ -312,6 +317,7 @@ export function writeExam(
     "Tu prépares les examens de Bastien, étudiant ingénieur en génie civil (HEPIA, Genève), en français.",
     "Sources : ses fiches de séance (ce qui a été dit en cours) et les supports du professeur (PDF). N'invente rien qui ne soit pas dans ces sources ;",
     "si une source se contredit, suis le support du professeur. Phrases courtes, **gras** sur l'essentiel, formules en LaTeX valide.",
+    NORMS,
     EXAM_BRIEF[rec.kind],
   ].join("\n");
   const user = [

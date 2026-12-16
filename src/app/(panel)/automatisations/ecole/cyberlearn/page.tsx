@@ -27,7 +27,7 @@ export default async function CyberlearnPage() {
           title="Connexion"
           description={
             cyber.connected
-              ? `Connecté. Chaque nuit (entre 2 h et 6 h), l'app regarde les nouveaux fichiers de tes cours reliés. Les PDF d'une branche ne sont lus qu'au moment où une séance de ce cours est enregistrée, ou quand tu prépares un examen.${cyber.syncedAt ? ` Dernière synchro : ${when(cyber.syncedAt)}.` : ""}`
+              ? `Connecté. Au milieu de chaque cours de ton horaire, l'app regarde les fichiers de cette branche sur Cyberlearn, puis encore quand l'enregistrement de la séance arrive : ce que le prof dépose le matin même sert déjà pour la fiche. « Synchroniser maintenant » refait la liste complète de tes cours.${cyber.syncedAt ? ` Dernière liste complète : ${when(cyber.syncedAt)}.` : ""}`
               : "Cyberlearn n'a pas de clé API à copier : on passe par la connexion de l'app mobile Moodle, qui donne un jeton personnel. Il est rangé dans le coffre (Vault) et ne sert qu'à lire tes cours."
           }
           action={cyber.connected ? <SyncCyberlearnButton /> : null}

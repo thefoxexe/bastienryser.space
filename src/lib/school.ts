@@ -10,6 +10,8 @@ export type CourseDoc = {
   id: string;
   course_id: string | null;
   cyberlearn_course_id: number | null;
+  /** « normes » : l'étagère commune (SIA…), hors branches. */
+  shelf: "normes" | null;
   source: "cyberlearn" | "depot";
   section: string | null;
   filename: string;
@@ -47,7 +49,7 @@ export async function listDocuments(courseId?: string): Promise<CourseDoc[]> {
   const supabase = await createClient();
   let q = supabase
     .from("course_documents")
-    .select("id, course_id, cyberlearn_course_id, source, section, filename, size, pages, status, error, modified_at, created_at, storage_path, file_url")
+    .select("id, course_id, cyberlearn_course_id, shelf, source, section, filename, size, pages, status, error, modified_at, created_at, storage_path, file_url")
     .order("filename")
     .limit(3000);
   if (courseId) q = q.eq("course_id", courseId);

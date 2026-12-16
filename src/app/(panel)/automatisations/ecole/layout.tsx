@@ -5,7 +5,6 @@ const E = "/automatisations/ecole";
 export default function SchoolLayout({ children }: LayoutProps<"/automatisations/ecole">) {
   const tabs = [
     { href: E, label: "Branches" },
-    { href: `${E}/documents`, label: "Documents" },
     { href: `${E}/cyberlearn`, label: "Cyberlearn" },
     { href: `${E}/horaire`, label: "Horaire" },
   ].map((t) => ({ ...t, tabs: [t] }));

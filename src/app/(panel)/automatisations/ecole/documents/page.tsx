@@ -1,13 +1,6 @@
-import type { Metadata } from "next";
-import { listCourses } from "@/lib/pocket";
-import { cyberlearnState, listDocuments } from "@/lib/school";
-import { Finder } from "../finder";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Documents · École" };
-
-export default async function DocumentsPage() {
-  const cyber = await cyberlearnState();
-  if (!cyber) return null;
-  const [courses, docs] = await Promise.all([listCourses(), listDocuments()]);
-  return <Finder folders={courses.map((c) => ({ id: c.id, name: c.name }))} docs={docs} />;
+/** Les documents sont maintenant dans chaque branche (onglet Branches). */
+export default function DocumentsPage() {
+  redirect("/automatisations/ecole");
 }

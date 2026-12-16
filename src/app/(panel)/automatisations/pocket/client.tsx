@@ -507,7 +507,7 @@ export function AiForm({ model, enabled }: { model: string; enabled: boolean }) 
         ))}
       </div>
       <label className="flex items-center gap-2 text-[13px]">
-        <input type="checkbox" name="enabled" defaultChecked={enabled} /> Relever le Pocket toutes les 15 minutes et traiter tout seul
+        <input type="checkbox" name="enabled" defaultChecked={enabled} /> Relever le Pocket tout seul après chaque cours de l&apos;horaire
       </label>
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={pending}>

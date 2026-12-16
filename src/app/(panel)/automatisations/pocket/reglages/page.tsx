@@ -36,7 +36,7 @@ export default async function PocketSettingsPage() {
       ) : null}
 
       <Card>
-        <CardHeader title="Pocket" description="La clé qui permet de relever tes enregistrements toutes les 15 minutes." action={ok(settings.pocket)} />
+        <CardHeader title="Pocket" description="La clé qui permet de relever tes enregistrements : tout seul après chaque cours, sinon quand tu lances." action={ok(settings.pocket)} />
         <div className="p-5 pt-4 sm:p-6 sm:pt-4">
           <Steps>
             <li>Dans l&apos;app Pocket : Réglages → Developer → API Keys.</li>
@@ -47,7 +47,7 @@ export default async function PocketSettingsPage() {
       </Card>
 
       <Card>
-        <CardHeader title="Webhook (instantané)" description="Facultatif : Pocket prévient l'app dès qu'une retranscription est prête, sans attendre les 15 minutes." action={ok(settings.webhookSecret, "Signé")} />
+        <CardHeader title="Webhook (instantané)" description="Facultatif : Pocket prévient l'app dès qu'une retranscription est prête, sans attendre la fin du cours ni ton clic (tous les enregistrements, pas seulement les cours)." action={ok(settings.webhookSecret, "Signé")} />
         <div className="flex flex-col gap-3 p-5 pt-4 sm:p-6 sm:pt-4">
           <Steps>
             <li>Dans Pocket : Réglages → Developer → Webhooks → ajouter.</li>
