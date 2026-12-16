@@ -198,22 +198,35 @@ export async function syncCourseFolders(): Promise<FormState> {
   return res;
 }
 
-/** Les pages « Semestre » de ton Notion (ou, à défaut, les pages récentes) pour choisir où vont les cours. */
-export async function listSemesters(): Promise<{ pages?: NotionPage[]; error?: string }> {
+export type NotionChoice = { id: string; title: string; url: string };
+
+/** Les pages « Semestre » de ton Notion (ex. « GC3 / Semestre 5 ») et les pages où en créer une. */
+export async function listSemesters(): Promise<{ semesters?: NotionChoice[]; parents?: NotionChoice[]; error?: string }> {
   await requireAdmin();
-  const res = await callEdgeFunction<EdgeResult & { pages?: NotionPage[] }>("pocket", { action: "notion_semesters" }, 20_000);
+  const res = await callEdgeFunction<EdgeResult & { semesters?: NotionChoice[]; parents?: NotionChoice[] }>("pocket", { action: "notion_semesters" }, 25_000);
   if (!res?.ok) return { error: edgeError(res, "Notion ne répond pas.") };
-  return { pages: res.pages ?? [] };
+  return { semesters: res.semesters ?? [], parents: res.parents ?? [] };
 }
 
-/** Met les cours de l'horaire dans la page de semestre (celle choisie, sinon l'actuelle) : une page détaillée par cours. */
-export async function syncSchedule(pageId: string | null): Promise<FormState> {
+const idRe = /^[0-9a-f-]{32,36}$/i;
+
+/**
+ * Met les cours de l'horaire dans la page de semestre : celle choisie, une nouvelle (créée sous `create.parentId`
+ * quand tu as dit oui), sinon l'actuelle. Une page détaillée par cours.
+ */
+export async function syncSchedule(pageId: string | null, create?: { parentId: string; title: string }): Promise<FormState> {
   await requireAdmin();
-  if (pageId && !/^[0-9a-f-]{32,36}$/i.test(pageId)) return { error: "Page invalide." };
-  const res = await callEdgeFunction<EdgeResult & { created?: number; linked?: number }>("pocket", { action: "schedule_sync", page_id: pageId }, 120_000);
+  if (pageId && !idRe.test(pageId)) return { error: "Page invalide." };
+  if (create && (!idRe.test(create.parentId) || !create.title.trim())) return { error: "Choisis où créer la page et donne-lui un nom." };
+  const res = await callEdgeFunction<EdgeResult & { created?: number; linked?: number }>(
+    "pocket",
+    { action: "schedule_sync", page_id: pageId, create: create ? { parent_id: create.parentId, title: create.title.trim().slice(0, 120) } : undefined },
+    120_000,
+  );
   if (!res?.ok) return { error: edgeError(res, "Synchronisation impossible.") };
   refresh();
   const parts = [];
+  if (create) parts.push(`page « ${create.title.trim()} » créée`);
   if (res.created) parts.push(`${res.created} page${res.created > 1 ? "s" : ""} de cours créée${res.created > 1 ? "s" : ""}`);
   if (res.linked) parts.push(`${res.linked} déjà présente${res.linked > 1 ? "s" : ""} reprise${res.linked > 1 ? "s" : ""}`);
   return { ok: true, message: parts.length ? `Notion : ${parts.join(", ")}.` : "Tous les cours ont déjà leur page dans Notion." };

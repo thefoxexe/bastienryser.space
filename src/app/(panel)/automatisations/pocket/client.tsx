@@ -31,6 +31,7 @@ import {
   unlinkNotionPage,
   type FormState,
   type NotionPage,
+  type NotionChoice,
   type ReadSlot,
 } from "./actions";
 
@@ -574,37 +575,48 @@ function RunAction({ run, label, disabled }: { run: () => Promise<FormState>; la
   );
 }
 
-/** Horaire → Notion : la page du semestre, puis une page détaillée par cours. */
+/**
+ * Horaire → Notion. L'app cherche tes pages « Semestre » (ex. « GC3 / Semestre 5 ») et propose le semestre en cours.
+ * S'il n'existe pas, elle te propose de le créer sous la bonne page (ex. GC3) : rien n'est créé sans ton oui.
+ */
 export function ScheduleNotionSync({ current, connected, courses, linkedCourses }: { current: { title: string; url: string } | null; connected: boolean; courses: number; linkedCourses: number }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<FormState>({});
-  const [pages, setPages] = useState<NotionPage[] | null>(null);
+  const [found, setFound] = useState<{ semesters: NotionChoice[]; parents: NotionChoice[] } | null>(null);
   const [choice, setChoice] = useState("");
+  const [parent, setParent] = useState("");
+  const [title, setTitle] = useState("");
   const [changing, setChanging] = useState(!current);
+  const creating = choice === "__new";
 
   const load = () =>
     start(async () => {
       setMsg({});
       const res = await listSemesters();
       if (res.error) return setMsg({ error: res.error });
-      setPages(res.pages ?? []);
-      setChoice(res.pages?.[0]?.id ?? "");
+      const f = { semesters: res.semesters ?? [], parents: res.parents ?? [] };
+      setFound(f);
+      setChoice(f.semesters[0]?.id ?? (f.parents.length ? "__new" : ""));
+      setParent(f.parents[0]?.id ?? "");
     });
-  const sync = (pageId: string | null) =>
+  const sync = () =>
     start(async () => {
       setMsg({});
-      const res = await syncSchedule(pageId).catch(() => ({ error: "Panel mis à jour : recharge la page." }) as FormState);
+      const res = await (changing ? (creating ? syncSchedule(null, { parentId: parent, title }) : syncSchedule(choice)) : syncSchedule(null)).catch(
+        () => ({ error: "Panel mis à jour : recharge la page." }) as FormState,
+      );
       setMsg(res);
       if (res.ok) {
         setChanging(false);
-        setPages(null);
+        setFound(null);
       }
       router.refresh();
     });
 
   if (!connected) return <p className="text-[13px] text-muted">Connecte d&apos;abord Notion dans les réglages.</p>;
 
+  const nothing = found && !found.semesters.length && !found.parents.length;
   return (
     <div className="flex flex-col gap-3">
       {current && !changing ? (
@@ -623,38 +635,58 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
             Changer
           </Button>
         </div>
+      ) : found === null ? (
+        <Button type="button" variant="secondary" disabled={pending} onClick={load} className="w-fit">
+          {pending ? <Loader2 className="animate-spin" /> : <Search />} Chercher mon semestre dans Notion
+        </Button>
+      ) : nothing ? (
+        <p className="text-[13px] text-muted">
+          Je ne vois aucune page de ton Notion. Dans Notion, sur ta page du haut (ex. GC3) : « … » → Connexions → ajoute l&apos;intégration, puis cherche à nouveau.
+        </p>
       ) : (
         <div className="flex flex-col gap-2">
-          {pages === null ? (
-            <Button type="button" variant="secondary" disabled={pending} onClick={load} className="w-fit">
-              {pending ? <Loader2 className="animate-spin" /> : <Search />} Trouver mes semestres dans Notion
-            </Button>
-          ) : pages.length ? (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Select value={choice} onChange={(e) => setChoice(e.target.value)} className="min-w-0 flex-1">
-                {pages.map((p) => (
+          {found.semesters.length ? (
+            <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
+              {found.semesters.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+              {found.parents.length ? <option value="__new">Créer une nouvelle page de semestre…</option> : null}
+            </Select>
+          ) : (
+            <p className="text-[13px] text-muted">Pas de page « Semestre » dans ton Notion. Je peux la créer :</p>
+          )}
+          {creating ? (
+            <div className="flex flex-col gap-2 rounded-[14px] bg-fill p-3 sm:flex-row sm:items-center">
+              <span className="shrink-0 text-[13px] text-muted">Créer</span>
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Semestre 5" className="min-w-0 sm:w-44" />
+              <span className="shrink-0 text-[13px] text-muted">dans</span>
+              <Select value={parent} onChange={(e) => setParent(e.target.value)} className="min-w-0 flex-1">
+                {found.parents.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.title || "Sans titre"}
+                    {p.title}
                   </option>
                 ))}
               </Select>
-              {current ? (
-                <Button type="button" variant="ghost" onClick={() => setChanging(false)}>
-                  Annuler
-                </Button>
-              ) : null}
             </div>
-          ) : (
-            <p className="text-[13px] text-muted">Aucune page visible : dans Notion, sur GC3, « … » → Connexions → ajoute l&apos;intégration, puis réessaie.</p>
-          )}
+          ) : null}
+          {current ? (
+            <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => setChanging(false)}>
+              Annuler
+            </Button>
+          ) : null}
         </div>
       )}
 
-      <div>
-        <Button type="button" disabled={pending || (changing ? !choice : !current)} onClick={() => sync(changing ? choice : null)}>
-          {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} Synchroniser l&apos;horaire avec Notion
-        </Button>
-      </div>
+      {!changing || (found && !nothing) ? (
+        <div>
+          <Button type="button" disabled={pending || (changing && (creating ? !parent || !title.trim() : !choice))} onClick={sync}>
+            {pending ? <Loader2 className="animate-spin" /> : creating && changing ? <Check /> : <RotateCw />}{" "}
+            {creating && changing ? `Oui, créer « ${title.trim() || "…"} » et y mettre les cours` : "Synchroniser l'horaire avec Notion"}
+          </Button>
+        </div>
+      ) : null}
       <FormError message={msg.error} />
       <FormSuccess message={msg.message} />
     </div>

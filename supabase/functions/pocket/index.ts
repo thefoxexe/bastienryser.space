@@ -587,17 +587,45 @@ Deno.serve(async (req) => {
         return json({ ok: true, setup: await notionSetup(db, await settings(db)) });
       }
       case "notion_semesters": {
+        // Ce que l'intégration voit : les pages « Semestre » (avec leur page parente, ex. « GC3 / Semestre 5 »),
+        // et les pages du haut où en créer une si elle n'existe pas encore.
         const token = await readToken(db, (await settings(db)).notion_key_ref);
         if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
-        const found = (await searchPages(token, "semestre", 50)).filter((p) => /semestre/i.test(p.title));
-        return json({ ok: true, pages: found.length ? found : await searchPages(token, "", 50) });
+        const [all, sem] = await Promise.all([searchPages(token, "", 100), searchPages(token, "semestre", 50)]);
+        const bare = (id: string | null) => (id ?? "").replace(/-/g, "");
+        const titles = new Map([...all, ...sem].map((p) => [bare(p.id), p.title]));
+        const path = (p: { parent: string | null; title: string }) => {
+          const up = p.parent ? titles.get(bare(p.parent)) : null;
+          return up ? `${up} / ${p.title}` : p.title;
+        };
+        const month = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, month: "numeric" }).format(new Date()));
+        const odd = month >= 8 || month === 1;
+        const num = (t: string) => Number(/semestre\s*(\d+)/i.exec(t)?.[1] ?? NaN);
+        const semesters = sem
+          .filter((p) => /semestre/i.test(p.title))
+          // Le semestre en cours d'abord (impair d'août à janvier), puis les autres.
+          .sort((a, b) => Number(num(b.title) % 2 === (odd ? 1 : 0)) - Number(num(a.title) % 2 === (odd ? 1 : 0)) || (num(b.title) || 0) - (num(a.title) || 0))
+          .map((p) => ({ id: p.id, title: path(p), url: p.url }));
+        // Où créer un semestre : les pages sans parent visible (ex. « GC3 »), en premier celles qui contiennent déjà un semestre.
+        const roots = all.filter((p) => !p.parent || !titles.has(bare(p.parent)));
+        const withSem = new Set(sem.map((p) => bare(p.parent)));
+        const parents = roots
+          .sort((a, b) => Number(withSem.has(bare(b.id))) - Number(withSem.has(bare(a.id))))
+          .map((p) => ({ id: p.id, title: p.title, url: p.url }));
+        return json({ ok: true, semesters, parents });
       }
       case "schedule_sync": {
         const s = await settings(db);
         const token = await readToken(db, s.notion_key_ref);
         if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
         const pageId = String(body.page_id ?? "").trim();
-        if (pageId) {
+        const create = body.create as { parent_id?: string; title?: string } | undefined;
+        if (create?.parent_id && create.title?.trim()) {
+          // Tu as dit oui : la page de semestre est créée sous la page choisie (ex. GC3).
+          const page = await createPage(token, create.parent_id, create.title.trim().slice(0, 120), []);
+          await db.from("pocket_settings").update({ notion_courses_page_id: page.id, notion_courses_url: page.url }).eq("id", true);
+          s.notion_courses_page_id = page.id;
+        } else if (pageId) {
           const page = await getPage(token, pageId);
           await db.from("pocket_settings").update({ notion_courses_page_id: page.id, notion_courses_url: page.url }).eq("id", true);
           s.notion_courses_page_id = page.id;
