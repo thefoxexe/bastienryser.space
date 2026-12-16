@@ -6,7 +6,7 @@
 // Les clés Pocket, Notion et Mistral ne quittent jamais cette fonction.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
-import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle } from "../_shared/notion.ts";
+import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage } from "../_shared/notion.ts";
 import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
 import { classify, type Context, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, writeSheet } from "../_shared/pocket-ai.ts";
 import { sendAll } from "../_shared/push.ts";
@@ -24,6 +24,7 @@ type Settings = {
   ai_model: string;
   notion_inbox_page_id: string | null;
   notion_courses_page_id: string | null;
+  notion_courses_by_app: boolean;
   webhook_token: string;
   last_polled_at: string | null;
 };
@@ -356,16 +357,16 @@ async function processQueue(db: SupabaseClient, only?: string) {
  */
 const DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 
-/** Le contenu d'une page de cours neuve : son horaire, puis la place des fiches. */
+/** Le contenu d'une page de cours neuve : l'horaire en tête, puis les fiches, ajoutées en sous-pages à la suite. */
 function courseBlocks(slots: { weekday: number; starts: string; ends: string; location: string | null }[]) {
   const lines = slots
     .sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts))
-    .map((x) => `${DAYS[x.weekday - 1]} · ${x.starts.slice(0, 5)} – ${x.ends.slice(0, 5)}${x.location ? ` · ${x.location}` : ""}`);
+    .map((x) => `**${DAYS[x.weekday - 1]}** · ${x.starts.slice(0, 5)} – ${x.ends.slice(0, 5)}${x.location ? ` · ${x.location}` : ""}`);
   return [
-    h2("Horaire"),
-    ...(lines.length ? lines.map(bullet) : [para("Pas encore de créneau.")]),
-    h2("Fiches"),
-    para("Chaque cours enregistré avec le Pocket arrive ici en sous-page : résumé, notions, définitions, schéma, questions de révision et retranscription complète."),
+    { object: "block", type: "callout", callout: { rich_text: [{ type: "text", text: { content: lines.length ? lines.map((l) => l.replace(/\*\*/g, "")).join("\n") : "Pas encore de créneau." } }], icon: { type: "emoji", emoji: "🗓️" }, color: "gray_background" } },
+    divider(),
+    h2("Fiches de cours"),
+    para("Chaque cours enregistré avec le Pocket s'ajoute ici, du plus ancien au plus récent : résumé, notions, définitions, schéma, questions de révision et retranscription."),
   ];
 }
 
@@ -389,7 +390,7 @@ async function courseFolders(db: SupabaseClient, s: Settings) {
     const existing = (await searchPages(token, c.name, 20)).find((p) => bare(p.parent) === bare(parent) && norm(p.title) === norm(c.name));
     const mine = ((slots ?? []) as { course_id: string; weekday: number; starts: string; ends: string; location: string | null }[]).filter((x) => x.course_id === c.id);
     const page = existing ?? (await createPage(token, parent, c.name, courseBlocks(mine)));
-    await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url }).eq("id", c.id);
+    await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url, notion_by_app: !existing }).eq("id", c.id);
     if (existing) linked++;
     else created++;
   }
@@ -607,12 +608,16 @@ Deno.serve(async (req) => {
           .sort((a, b) => Number(num(b.title) % 2 === (odd ? 1 : 0)) - Number(num(a.title) % 2 === (odd ? 1 : 0)) || (num(b.title) || 0) - (num(a.title) || 0))
           .map((p) => ({ id: p.id, title: path(p), url: p.url }));
         // Où créer un semestre : les pages sans parent visible (ex. « GC3 »), en premier celles qui contiennent déjà un semestre.
-        const roots = all.filter((p) => !p.parent || !titles.has(bare(p.parent)));
+        // Jamais un semestre comme parent d'un autre ; en premier, la page qui contient déjà des semestres (ex. HEPIA GC3).
         const withSem = new Set(sem.map((p) => bare(p.parent)));
-        const parents = roots
+        const parents = [...all, ...sem]
+          .filter((p, i, arr) => !/semestre/i.test(p.title) && arr.findIndex((q) => bare(q.id) === bare(p.id)) === i)
+          .filter((p) => withSem.has(bare(p.id)) || !p.parent || !titles.has(bare(p.parent)))
           .sort((a, b) => Number(withSem.has(bare(b.id))) - Number(withSem.has(bare(a.id))))
           .map((p) => ({ id: p.id, title: p.title, url: p.url }));
-        return json({ ok: true, semesters, parents, workspace: me?.workspace ?? null, seen: all.length });
+        // Des semestres visibles dont la page du dessus ne l'est pas : il faut la partager pour pouvoir y créer.
+        const hiddenParent = sem.some((p) => /semestre/i.test(p.title) && p.parent && !titles.has(bare(p.parent)));
+        return json({ ok: true, semesters, parents, hiddenParent, workspace: me?.workspace ?? null, seen: all.length });
       }
       case "schedule_sync": {
         const s = await settings(db);
@@ -620,18 +625,37 @@ Deno.serve(async (req) => {
         if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
         const pageId = String(body.page_id ?? "").trim();
         const create = body.create as { parent_id?: string; title?: string } | undefined;
+        const bare = (id: string | null) => (id ?? "").replace(/-/g, "");
+        let next: { id: string; url: string; byApp: boolean } | null = null;
         if (create?.parent_id && create.title?.trim()) {
-          // Tu as dit oui : la page de semestre est créée sous la page choisie (ex. GC3).
-          const page = await createPage(token, create.parent_id, create.title.trim().slice(0, 120), []);
-          await db.from("pocket_settings").update({ notion_courses_page_id: page.id, notion_courses_url: page.url }).eq("id", true);
-          s.notion_courses_page_id = page.id;
+          // Tu as dit oui : la page de semestre est créée sous la page choisie (ex. HEPIA GC3).
+          const parent = await getPage(token, create.parent_id);
+          if (/semestre/i.test(parent.title)) return json({ ok: false, error: "Un semestre ne se range pas dans un autre semestre : choisis la page du dessus (ex. HEPIA GC3)." });
+          const page = await createPage(token, parent.id, create.title.trim().slice(0, 120), []);
+          next = { id: page.id, url: page.url, byApp: true };
         } else if (pageId) {
           const page = await getPage(token, pageId);
-          await db.from("pocket_settings").update({ notion_courses_page_id: page.id, notion_courses_url: page.url }).eq("id", true);
-          s.notion_courses_page_id = page.id;
+          next = { id: page.id, url: page.url, byApp: false };
+        }
+        let moved = 0;
+        if (next && bare(next.id) !== bare(s.notion_courses_page_id)) {
+          // Changement de semestre : les pages de cours que l'app avait créées partent à la corbeille de Notion
+          // (récupérables 30 jours) et sont recréées dans le nouveau semestre. Tes propres pages ne sont jamais touchées.
+          const { data: old } = await db.from("courses").select("id, notion_page_id, notion_by_app").not("notion_page_id", "is", null);
+          for (const c of (old ?? []) as { id: string; notion_page_id: string; notion_by_app: boolean }[]) {
+            if (c.notion_by_app) {
+              await trashPage(token, c.notion_page_id);
+              moved++;
+            }
+            await db.from("courses").update({ notion_page_id: null, notion_url: null, notion_by_app: false }).eq("id", c.id);
+          }
+          if (s.notion_courses_by_app && s.notion_courses_page_id) await trashPage(token, s.notion_courses_page_id);
+          await db.from("pocket_settings").update({ notion_courses_page_id: next.id, notion_courses_url: next.url, notion_courses_by_app: next.byApp }).eq("id", true);
+          s.notion_courses_page_id = next.id;
+          s.notion_courses_by_app = next.byApp;
         }
         if (!s.notion_courses_page_id) return json({ ok: false, error: "Choisis d'abord ta page de semestre." });
-        return json({ ok: true, ...(await courseFolders(db, s)) });
+        return json({ ok: true, moved, ...(await courseFolders(db, s)) });
       }
       case "course_folders": {
         return json({ ok: true, ...(await courseFolders(db, await settings(db))) });

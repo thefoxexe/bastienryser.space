@@ -111,6 +111,15 @@ export function longText(text: string): Obj[] {
   return out;
 }
 
+/** Met une page à la corbeille de Notion (récupérable 30 jours). Déjà absente : rien à faire. */
+export async function trashPage(token: string, id: string) {
+  try {
+    await notion(token, "PATCH", `/pages/${id}`, { in_trash: true });
+  } catch (e) {
+    if (!(e instanceof NotionError && e.status === 404)) throw e;
+  }
+}
+
 /** Crée une sous-page puis y ajoute les blocs par paquets de 100 (limite de Notion). */
 export async function createPage(token: string, parentId: string, title: string, children: Obj[], emoji?: string): Promise<NotionPage> {
   const page = await notion<Obj>(token, "POST", "/pages", {

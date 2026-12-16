@@ -2199,6 +2199,14 @@ alter table public.pocket_settings alter column ai_model set default 'claude-son
 update public.pocket_settings set ai_model = 'claude-sonnet-5-5' where ai_model = 'claude-opus-5-5';
 
 -- ===========================================================================
+-- 20261025004600_pocket_notion_by_app.sql
+-- ===========================================================================
+-- Pocket : retenir quelles pages Notion l'app a créées elle-même (semestre, pages de cours). Seules celles-là peuvent
+-- être mises à la corbeille de Notion quand tu changes de semestre ; les pages que tu avais déjà ne sont jamais touchées.
+alter table public.courses add column if not exists notion_by_app boolean not null default false;
+alter table public.pocket_settings add column if not exists notion_courses_by_app boolean not null default false;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2251,7 +2259,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025004200', 'fiduciary_rate'),
   ('20261025004300', 'standalone_tasks'),
   ('20261025004400', 'pocket'),
-  ('20261025004500', 'pocket_courses_parent')
+  ('20261025004500', 'pocket_courses_parent'),
+  ('20261025004600', 'pocket_notion_by_app')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

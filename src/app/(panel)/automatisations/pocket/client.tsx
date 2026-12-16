@@ -583,7 +583,7 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<FormState>({});
-  const [found, setFound] = useState<{ semesters: NotionChoice[]; parents: NotionChoice[]; workspace: string | null } | null>(null);
+  const [found, setFound] = useState<{ semesters: NotionChoice[]; parents: NotionChoice[]; hiddenParent: boolean; workspace: string | null } | null>(null);
   const [choice, setChoice] = useState("");
   const [parent, setParent] = useState("");
   const [title, setTitle] = useState("");
@@ -595,7 +595,7 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
       setMsg({});
       const res = await listSemesters();
       if (res.error) return setMsg({ error: res.error });
-      const f = { semesters: res.semesters ?? [], parents: res.parents ?? [], workspace: res.workspace ?? null };
+      const f = { semesters: res.semesters ?? [], parents: res.parents ?? [], hiddenParent: !!res.hiddenParent, workspace: res.workspace ?? null };
       setFound(f);
       setChoice(f.semesters[0]?.id ?? (f.parents.length ? "__new" : ""));
       setParent(f.parents[0]?.id ?? "");
@@ -680,6 +680,18 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
                 ))}
               </Select>
             </div>
+          ) : null}
+          {found.hiddenParent ? (
+            <p className="text-[12px] text-muted">
+              Ton semestre n&apos;est pas dans la liste ? Je ne vois pas la page au-dessus de tes semestres. Partage toute la page HEPIA GC3 avec l&apos;intégration (menu « … » → Connexions), puis
+              cherche à nouveau.
+            </p>
+          ) : null}
+          {current ? (
+            <p className="text-[12px] text-muted">
+              Les pages de cours que l&apos;app a créées dans « {current.title} » iront à la corbeille de Notion (récupérables 30 jours) et seront recréées dans le nouveau semestre. Tes propres pages
+              ne sont jamais touchées.
+            </p>
           ) : null}
           {current ? (
             <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => setChanging(false)}>

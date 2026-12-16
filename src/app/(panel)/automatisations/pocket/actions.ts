@@ -201,11 +201,11 @@ export async function syncCourseFolders(): Promise<FormState> {
 export type NotionChoice = { id: string; title: string; url: string };
 
 /** Les pages « Semestre » de ton Notion (ex. « GC3 / Semestre 5 ») et les pages où en créer une. */
-export async function listSemesters(): Promise<{ semesters?: NotionChoice[]; parents?: NotionChoice[]; workspace?: string | null; error?: string }> {
+export async function listSemesters(): Promise<{ semesters?: NotionChoice[]; parents?: NotionChoice[]; hiddenParent?: boolean; workspace?: string | null; error?: string }> {
   await requireAdmin();
-  const res = await callEdgeFunction<EdgeResult & { semesters?: NotionChoice[]; parents?: NotionChoice[] }>("pocket", { action: "notion_semesters" }, 25_000);
+  const res = await callEdgeFunction<EdgeResult & { semesters?: NotionChoice[]; parents?: NotionChoice[]; hiddenParent?: boolean }>("pocket", { action: "notion_semesters" }, 25_000);
   if (!res?.ok) return { error: edgeError(res, "Notion ne répond pas.") };
-  return { semesters: res.semesters ?? [], parents: res.parents ?? [], workspace: res.workspace ?? null };
+  return { semesters: res.semesters ?? [], parents: res.parents ?? [], hiddenParent: !!res.hiddenParent, workspace: res.workspace ?? null };
 }
 
 const idRe = /^[0-9a-f-]{32,36}$/i;
@@ -218,7 +218,7 @@ export async function syncSchedule(pageId: string | null, create?: { parentId: s
   await requireAdmin();
   if (pageId && !idRe.test(pageId)) return { error: "Page invalide." };
   if (create && (!idRe.test(create.parentId) || !create.title.trim())) return { error: "Choisis où créer la page et donne-lui un nom." };
-  const res = await callEdgeFunction<EdgeResult & { created?: number; linked?: number }>(
+  const res = await callEdgeFunction<EdgeResult & { created?: number; linked?: number; moved?: number }>(
     "pocket",
     { action: "schedule_sync", page_id: pageId, create: create ? { parent_id: create.parentId, title: create.title.trim().slice(0, 120) } : undefined },
     120_000,
@@ -227,6 +227,7 @@ export async function syncSchedule(pageId: string | null, create?: { parentId: s
   refresh();
   const parts = [];
   if (create) parts.push(`page « ${create.title.trim()} » créée`);
+  if (res.moved) parts.push(`${res.moved} ancienne${res.moved > 1 ? "s" : ""} page${res.moved > 1 ? "s" : ""} de cours mise${res.moved > 1 ? "s" : ""} à la corbeille`);
   if (res.created) parts.push(`${res.created} page${res.created > 1 ? "s" : ""} de cours créée${res.created > 1 ? "s" : ""}`);
   if (res.linked) parts.push(`${res.linked} déjà présente${res.linked > 1 ? "s" : ""} reprise${res.linked > 1 ? "s" : ""}`);
   return { ok: true, message: parts.length ? `Notion : ${parts.join(", ")}.` : "Tous les cours ont déjà leur page dans Notion." };
