@@ -44,7 +44,6 @@ export function businessApps(business: Pick<Business, "modules" | "revenue_model
       tabs: [
         { href: "/prospection", label: "À valider" },
         { href: "/prospection/suivi", label: "En cours" },
-        { href: "/prospection/a-appeler", label: "À appeler" },
         { href: "/prospection/boite", label: "Boîte mail" },
         { href: "/prospection/recherches", label: "Recherches" },
         { href: "/prospection/reglages", label: "Réglages" },

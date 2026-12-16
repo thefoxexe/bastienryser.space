@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, ChevronRight, MessageSquareReply, Phone, RotateCw } from "lucide-react";
+import { AlertTriangle, ChevronRight, MessageSquareReply, RotateCw } from "lucide-react";
 import { KpiTile } from "@/components/kpi-tile";
 import { appConnector } from "@/lib/app-stats";
 import { NetworkIcon } from "@/components/network-icon";
@@ -41,7 +41,7 @@ export default async function TodayPage() {
     Promise.all(businesses.map(async (b) => ((await appConnector(b.id).catch(() => null)) ? b : null))).then((l) => l.find(Boolean) ?? null),
   ]);
   const appHref = appBiz ? `/b/${appBiz.slug}/app` : "/reglages";
-  const { replies, reviews, reviewTotal, tasks, calls, alerts } = today;
+  const { replies, reviews, reviewTotal, tasks, alerts } = today;
   const urgent = replies.length + reviewTotal + tasks.length + alerts.length;
   const helloRaw = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" }).format(now);
   const hello = helloRaw.charAt(0).toUpperCase() + helloRaw.slice(1);
@@ -167,26 +167,6 @@ export default async function TodayPage() {
         </Section>
       ) : null}
 
-      {calls.length ? (
-        <Section title="À appeler">
-          <ul className="divide-y divide-border">
-            {calls.map((c) => (
-              <li key={c.business.id}>
-                <Link href={`/b/${c.business.slug}/prospection/a-appeler`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-fill sm:px-6">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-fill">
-                    <Phone className="size-3.5" />
-                  </span>
-                  <span className="min-w-0 flex-1 text-[14px]">
-                    <span className="font-medium">{c.count}</span> entreprise{c.count > 1 ? "s" : ""} sans e-mail à appeler
-                    <span className="block text-[12px] text-muted">{c.business.name}</span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-faint" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <KpiTile label="Encaissé ce mois" amount={cash.hasData ? cash.windows.month.income : null} format={CHF} hint="tous business" empty="Aucun encaissement" href="/reglages" link="/stats/finances" />

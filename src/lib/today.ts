@@ -12,14 +12,12 @@ type Biz = { id: string; slug: string; name: string };
 
 export type ReplyItem = { id: string; business: Biz; name: string; status: "interested" | "replied"; excerpt: string; at: string };
 export type ReviewItem = { id: string; business: Biz; name: string; detail: string; score: number | null; messages: { id: string; subject: string; body: string }[] };
-export type CallItem = { business: Biz; count: number };
 
 export type Today = {
   replies: ReplyItem[];
   reviews: ReviewItem[];
   reviewTotal: number;
   tasks: OpenTask[];
-  calls: CallItem[];
   alerts: Alert[];
   businesses: Map<string, Biz>;
 };
@@ -84,28 +82,15 @@ async function pendingReviews(businesses: Biz[], limit: number): Promise<{ items
   return { items, total: count ?? items.length };
 }
 
-/** Entreprises sans e-mail, avec un téléphone : à appeler. */
-async function toCall(businesses: Biz[]): Promise<CallItem[]> {
-  const supabase = await createClient();
-  const rows = await Promise.all(
-    businesses.map(async (b) => {
-      const { count } = await supabase.from("prospects").select("id", { count: "exact", head: true }).eq("business_id", b.id).eq("status", "no_email").not("phone", "is", null);
-      return { business: b, count: count ?? 0 };
-    }),
-  );
-  return rows.filter((r) => r.count > 0);
-}
-
 export async function loadToday(): Promise<Today> {
   const all = await listBusinesses();
   const businesses = all.map((b) => ({ id: b.id, slug: b.slug, name: b.name }));
   const prospecting = businesses.filter((b) => all.find((x) => x.id === b.id)?.modules.includes("prospection"));
   const day = zurichDay();
-  const [replies, reviews, tasks, calls, alerts] = await Promise.all([
+  const [replies, reviews, tasks, alerts] = await Promise.all([
     pendingReplies(businesses),
     pendingReviews(businesses, 8),
     listOpenTasks(),
-    toCall(prospecting),
     listAlerts(),
   ]);
   return {
@@ -113,7 +98,6 @@ export async function loadToday(): Promise<Today> {
     reviews: reviews.items,
     reviewTotal: reviews.total,
     tasks: tasks.filter((t) => t.due_date && t.due_date <= day),
-    calls,
     alerts,
     businesses: new Map(businesses.map((b) => [b.id, b])),
   };
