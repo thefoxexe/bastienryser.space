@@ -85,7 +85,6 @@ async function pendingReviews(businesses: Biz[], limit: number): Promise<{ items
 export async function loadToday(): Promise<Today> {
   const all = await listBusinesses();
   const businesses = all.map((b) => ({ id: b.id, slug: b.slug, name: b.name }));
-  const prospecting = businesses.filter((b) => all.find((x) => x.id === b.id)?.modules.includes("prospection"));
   const day = zurichDay();
   const [replies, reviews, tasks, alerts] = await Promise.all([
     pendingReplies(businesses),
