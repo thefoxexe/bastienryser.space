@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings, Workflow } from "lucide-react";
+import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
 import { cn } from "@/components/ui/cn";
 import { Elapsed } from "@/components/elapsed";
+import type { Automation } from "@/lib/automations";
+import { AutomationIcon } from "./automation-icon";
 import { ThemeToggle } from "./theme-toggle";
 
 export type SidebarBusiness = {
@@ -20,12 +22,15 @@ export type SidebarBusiness = {
 
 export function Sidebar({
   businesses,
+  automations = [],
   email,
   theme,
   todo: todoPromise,
   timer = null,
 }: {
   businesses: SidebarBusiness[];
+  /** Office, Prospection, Pocket… rangés sous « Automatisations », comme les business. */
+  automations?: Automation[];
   email: string | null;
   theme: "light" | "dark" | "system";
   /** Ce qui attend une action aujourd'hui (pastille de « Aujourd'hui »). Arrive après coup : le menu s'affiche sans l'attendre. */
@@ -49,7 +54,10 @@ export function Sidebar({
       live = false;
     };
   }, [todoPromise]);
-  const auto = pathname.startsWith("/automatisations");
+  // L'automatisation ouverte : celle dont le lien correspond le plus longuement.
+  const auto = automations
+    .filter((a) => pathname === a.href || pathname.startsWith(a.href + "/"))
+    .sort((a, b) => b.href.length - a.href.length)[0];
   const current = businesses.find((b) => pathname === `/b/${b.slug}` || pathname.startsWith(`/b/${b.slug}/`));
 
   const nav = (
@@ -110,11 +118,17 @@ export function Sidebar({
         </ul>
 
         <div className="mb-1 mt-7 px-3">
-          <span className="text-[12px] font-medium text-faint">Travail</span>
+          <span className="text-[12px] font-medium text-faint">Automatisations</span>
         </div>
-        <NavLink href="/automatisations" active={pathname.startsWith("/automatisations")} icon={<Workflow />}>
-          Automatisations
-        </NavLink>
+        <ul className="flex flex-col gap-px">
+          {automations.map((a) => (
+            <li key={a.href}>
+              <NavLink href={a.href} active={auto?.href === a.href} icon={<AutomationIcon icon={a.icon} />}>
+                {a.label}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
       </nav>
 
       <div className="flex flex-col gap-3 p-3">
@@ -157,10 +171,10 @@ export function Sidebar({
             <BusinessMark name={current.name} color={current.color} logoUrl={current.logo_url} size="sm" />
           ) : (
             <span className="grid size-[22px] place-items-center rounded-[6px] bg-ink text-ink-text">
-              {auto ? <Workflow className="size-3.5" /> : <CalendarCheck2 className="size-3.5" />}
+              {auto ? <AutomationIcon icon={auto.icon} className="size-3.5" /> : <CalendarCheck2 className="size-3.5" />}
             </span>
           )}
-          <span className="truncate">{current ? current.name : auto ? "Automatisations" : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
+          <span className="truncate">{current ? current.name : auto ? auto.label : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
           <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open ? "rotate-180" : "")} />
           {!open && todo > 0 && current ? <span className="size-2 shrink-0 rounded-full bg-text" aria-label={`${todo} à faire aujourd'hui`} /> : null}
         </button>

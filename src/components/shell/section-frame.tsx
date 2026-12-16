@@ -37,6 +37,7 @@ export function SectionFrame({ header, sections, children }: { header: React.Rea
     <div className="flex min-h-full flex-col">
       <header className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 pt-7 sm:px-10 sm:pt-11">
         {header}
+        {sections.length > 1 ? (
         <nav className="scrollbar-none -mx-4 flex gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0">
           {sections.map((s) => {
             const active = current?.section === s;
@@ -55,6 +56,7 @@ export function SectionFrame({ header, sections, children }: { header: React.Rea
             );
           })}
         </nav>
+        ) : null}
         {sub ? (
           <div className="-mt-2 w-fit max-w-full rounded-[12px] bg-[color-mix(in_oklab,var(--text)_6%,transparent)] p-[3px]">
             <nav className="scrollbar-none flex gap-1 overflow-x-auto">

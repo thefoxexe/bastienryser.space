@@ -6,6 +6,7 @@ import { Assistant } from "@/components/ai/assistant";
 import { Button } from "@/components/ui";
 import { listAlerts } from "@/lib/alerts";
 import { getViewer } from "@/lib/auth";
+import { listAutomations } from "@/lib/automations";
 import { listBusinesses } from "@/lib/data";
 import { runningTimer } from "@/lib/projects";
 import { todayCount } from "@/lib/today";
@@ -36,11 +37,12 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
   }
 
   const todo = todayCount().catch(() => 0);
-  const [businesses, alerts, cookieStore, timer] = await Promise.all([
+  const [businesses, alerts, cookieStore, timer, automations] = await Promise.all([
     listBusinesses(),
     listAlerts(),
     cookies(),
     runningTimer().catch(() => null),
+    listAutomations(),
   ]);
   const themeCookie = cookieStore.get("theme")?.value;
   const theme = themeCookie === "light" || themeCookie === "dark" ? themeCookie : "system";
@@ -52,6 +54,7 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
         theme={theme}
         todo={todo}
         timer={timer}
+        automations={automations}
         businesses={businesses.map((b) => ({
           slug: b.slug,
           name: b.name,
