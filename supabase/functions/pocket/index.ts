@@ -23,6 +23,7 @@ type Settings = {
   ai_provider: "anthropic" | "mistral";
   ai_model: string;
   notion_inbox_page_id: string | null;
+  notion_courses_page_id: string | null;
   webhook_token: string;
   last_polled_at: string | null;
 };
@@ -125,13 +126,18 @@ const toMin = (t: string) => {
   return h * 60 + (m || 0);
 };
 
-/** Le créneau de l'horaire où tombe l'enregistrement (10 minutes de marge avant le début, 15 après la fin). */
-async function slotCourse(db: SupabaseClient, recordedAt: string | null) {
-  if (!recordedAt) return null;
-  const { weekday, minutes } = zurichParts(recordedAt);
+/**
+ * Le cours dont le créneau contient le DÉBUT de l'enregistrement : de 10 minutes avant le début du cours jusqu'à sa fin.
+ * Un enregistrement lancé après la fin d'un cours n'est plus ce cours. Si deux créneaux se touchent,
+ * c'est celui qui commence le plus près du début de l'enregistrement qui gagne.
+ */
+async function slotCourse(db: SupabaseClient, startedAt: string | null) {
+  if (!startedAt) return null;
+  const { weekday, minutes } = zurichParts(startedAt);
   const { data } = await db.from("schedule_slots").select("course_id, starts, ends").eq("weekday", weekday);
-  const hit = (data ?? []).find((s) => minutes >= toMin(s.starts as string) - 10 && minutes <= toMin(s.ends as string) + 15);
-  return (hit?.course_id as string | undefined) ?? null;
+  const hits = (data ?? []).filter((s) => minutes >= toMin(s.starts as string) - 10 && minutes < toMin(s.ends as string));
+  hits.sort((a, b) => Math.abs(minutes - toMin(a.starts as string)) - Math.abs(minutes - toMin(b.starts as string)));
+  return (hits[0]?.course_id as string | undefined) ?? null;
 }
 
 async function context(db: SupabaseClient): Promise<Context & { bySlug: Map<string, string>; byCourse: Map<string, string> }> {
@@ -177,34 +183,67 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   const text = row.transcript ?? row.pocket_summary ?? "";
   if (!text.trim()) throw new Error("Ni transcription ni résumé : rien à mettre en forme.");
 
-  // 1. Classement : ton choix, sinon l'horaire, sinon l'IA.
+  // 1. Classement : ton choix ; sinon l'horaire, vérifié par l'IA sur le contenu ; sinon l'IA seule.
+  //    Tout ce qui touche à l'école sans coller à l'horaire t'attend dans « À ranger » (avec une notification).
   let { kind, course_id: courseId, business_id: businessId, classified_by: by } = row;
   let title = row.title;
   if (!kind) {
-    const course = await slotCourse(db, row.recorded_at);
-    if (course) {
-      kind = "cours";
-      courseId = course;
-      by = "horaire";
-    } else {
-      const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text });
-      kind = c.kind;
-      courseId = c.course ? (ctx.byCourse.get(c.course.toLowerCase()) ?? null) : null;
-      businessId = c.business ? (ctx.bySlug.get(c.business) ?? null) : null;
-      by = "ia";
-      title = title ?? c.title;
-      const unsure = c.confidence < 0.6 || (kind === "cours" && !courseId);
-      await db
-        .from("pocket_recordings")
-        .update({ kind, course_id: courseId, business_id: businessId, classified_by: by, confidence: c.confidence, reason: c.reason, title, updated_at: new Date().toISOString() })
-        .eq("id", row.id);
-      if (unsure) {
-        await db.from("pocket_recordings").update({ status: "needs_review" }).eq("id", row.id);
-        await sendAll(db, { title: "Pocket : à classer", body: `${title ?? "Un enregistrement"} : je ne sais pas où le ranger.`, url: "/automatisations/pocket", tag: `pocket-${row.id}` }).catch(() => {});
-        return;
+    const slot = await slotCourse(db, row.recorded_at);
+    const slotName = slot ? (ctx.courses.find((n) => ctx.byCourse.get(n.toLowerCase()) === slot) ?? null) : null;
+    const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text, scheduled: slotName });
+    const aiCourse = c.course ? (ctx.byCourse.get(c.course.toLowerCase()) ?? null) : null;
+    title = title ?? c.title;
+    let review: string | null = null;
+    if (slot) {
+      if (c.kind === "cours" && (!aiCourse || aiCourse === slot || c.confidence < 0.6)) {
+        // Le contenu colle à l'horaire.
+        kind = "cours";
+        courseId = slot;
+        by = "horaire";
+      } else if (c.kind === "cours") {
+        review = `enregistré pendant ${slotName ?? "un cours"}, mais ça ressemble à ${c.course}.`;
+      } else if (c.confidence >= 0.6) {
+        review = `enregistré pendant ${slotName ?? "un cours"}, mais ce n'est pas un cours (${c.reason}).`;
+      } else {
+        // L'IA n'est pas sûre que ce ne soit pas le cours : l'horaire l'emporte.
+        kind = "cours";
+        courseId = slot;
+        by = "horaire";
+      }
+    } else if (c.kind === "cours") {
+      review = `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais aucun créneau de l'horaire à cette heure.`;
+    } else if (c.confidence < 0.6) {
+      review = "je ne sais pas où le ranger.";
+    }
+    if (!review) {
+      if (by !== "horaire") {
+        kind = c.kind;
+        businessId = c.business ? (ctx.bySlug.get(c.business) ?? null) : null;
+        by = "ia";
       }
     }
+    await db
+      .from("pocket_recordings")
+      .update({
+        // En attente : on garde la proposition de l'IA pour pré-remplir ton choix, sans la considérer comme décidée.
+        kind: review ? null : kind,
+        course_id: review ? (aiCourse ?? slot) : courseId,
+        business_id: review ? (c.business ? (ctx.bySlug.get(c.business) ?? null) : null) : businessId,
+        classified_by: review ? null : by,
+        confidence: c.confidence,
+        reason: review ?? c.reason,
+        title,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", row.id);
+    if (review) {
+      await db.from("pocket_recordings").update({ status: "needs_review" }).eq("id", row.id);
+      await sendAll(db, { title: "Pocket : à ranger", body: `${title ?? "Un enregistrement"} : ${review}`, url: "/automatisations/pocket", tag: `pocket-${row.id}` }).catch(() => {});
+      return;
+    }
   }
+
+  if (!kind) throw new Error("Type d'enregistrement inconnu.");
 
   // 2. Où ça va.
   const [{ data: course }, { data: biz }] = await Promise.all([
@@ -302,6 +341,29 @@ async function processQueue(db: SupabaseClient, only?: string) {
     }
   }
   return done;
+}
+
+/**
+ * Un dossier Notion pour chaque cours qui n'en a pas, dans la page des cours (ex. « Semestre 5 »).
+ * Une sous-page du même nom qui existe déjà est reprise telle quelle : rien n'est créé en double.
+ */
+async function courseFolders(db: SupabaseClient, s: Settings) {
+  const parent = s.notion_courses_page_id;
+  const token = await readToken(db, s.notion_key_ref);
+  if (!parent || !token) return { created: 0, linked: 0, skipped: true };
+  const { data } = await db.from("courses").select("id, name").is("notion_page_id", null).order("name");
+  const bare = (id: string | null) => (id ?? "").replace(/-/g, "");
+  const norm = (t: string) => t.trim().toLocaleLowerCase("fr");
+  let created = 0;
+  let linked = 0;
+  for (const c of (data ?? []) as { id: string; name: string }[]) {
+    const existing = (await searchPages(token, c.name, 20)).find((p) => bare(p.parent) === bare(parent) && norm(p.title) === norm(c.name));
+    const page = existing ?? (await createPage(token, parent, c.name, []));
+    await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url }).eq("id", c.id);
+    if (existing) linked++;
+    else created++;
+  }
+  return { created, linked, skipped: false };
 }
 
 async function run(db: SupabaseClient, force = false) {
@@ -452,6 +514,9 @@ Deno.serve(async (req) => {
         if (!title) return json({ ok: false, error: "Donne un nom à la page." });
         const page = await createPage(token, String(body.parent_id ?? ""), title, [], undefined);
         return json({ ok: true, page });
+      }
+      case "course_folders": {
+        return json({ ok: true, ...(await courseFolders(db, await settings(db))) });
       }
       case "schedule_read": {
         const s = await settings(db);

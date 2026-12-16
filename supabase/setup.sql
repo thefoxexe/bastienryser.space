@@ -2189,6 +2189,16 @@ select cron.unschedule('pocket') where exists (select 1 from cron.job where jobn
 select cron.schedule('pocket', '*/15 * * * *', $$ select public.call_edge_function('pocket') $$);
 
 -- ===========================================================================
+-- 20261025004500_pocket_courses_parent.sql
+-- ===========================================================================
+-- Pocket : la page Notion qui contient les dossiers de cours (ex. « Semestre 5 ») ; chaque nouveau cours y reçoit
+-- son dossier automatiquement. Sonnet 5.5 devient le modèle par défaut (soigné, deux fois moins cher qu'Opus).
+alter table public.pocket_settings add column if not exists notion_courses_page_id text;
+alter table public.pocket_settings add column if not exists notion_courses_url text;
+alter table public.pocket_settings alter column ai_model set default 'claude-sonnet-5-5';
+update public.pocket_settings set ai_model = 'claude-sonnet-5-5' where ai_model = 'claude-opus-5-5';
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2240,7 +2250,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025004100', 'fiduciaires'),
   ('20261025004200', 'fiduciary_rate'),
   ('20261025004300', 'standalone_tasks'),
-  ('20261025004400', 'pocket')
+  ('20261025004400', 'pocket'),
+  ('20261025004500', 'pocket_courses_parent')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

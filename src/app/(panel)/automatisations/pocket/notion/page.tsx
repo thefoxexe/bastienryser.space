@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui";
 import { listBusinesses } from "@/lib/data";
 import { listCourses, pocketSettings } from "@/lib/pocket";
-import { NotionBrowser, UnlinkButton, type Target } from "../client";
+import { NotionBrowser, SyncFoldersButton, UnlinkButton, type Target } from "../client";
 import { NotInstalled } from "../not-installed";
 
 export const metadata: Metadata = { title: "Notion · Pocket" };
@@ -15,16 +15,28 @@ export default async function NotionPage() {
   if (!settings) return <NotInstalled />;
   const [courses, businesses] = await Promise.all([listCourses(), listBusinesses()]);
   const rows: Row[] = [
+    { target: "courses", label: "Page des cours", hint: "Chaque cours y reçoit son dossier (ex. Semestre 5)", url: settings.notion_courses_url },
     { target: "inbox", label: "À classer", hint: "Tout ce qui n'a pas de dossier", url: settings.notion_inbox_url },
     ...courses.map((c) => ({ target: `course:${c.id}`, label: c.name, hint: "Cours", url: c.notion_url })),
     ...businesses.map((b) => ({ target: `business:${b.id}`, label: b.name, hint: "Réunions et idées", url: b.notion_url ?? null })),
   ];
-  const targets: Target[] = rows.map((r) => ({ value: r.target, label: `${r.label} (${r.hint.toLowerCase()})` }));
+  const targets: Target[] = rows.map((r) => ({
+    value: r.target,
+    label: r.target === "courses" ? "Page des cours (semestre)" : r.target === "inbox" ? "À classer" : r.target.startsWith("course:") ? `Cours · ${r.label}` : `Business · ${r.label}`,
+  }));
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <Card>
-        <CardHeader title="Dossiers" description="Où chaque fiche atterrit dans Notion." />
+        <CardHeader
+          title="Dossiers"
+          description="Où chaque fiche atterrit dans Notion. Relie ta page de semestre à « Page des cours » : chaque cours de ton horaire y reçoit son dossier, et une sous-page du même nom déjà présente est reprise."
+        />
+        {settings.notion_courses_url ? (
+          <div className="px-5 pt-3 sm:px-6">
+            <SyncFoldersButton />
+          </div>
+        ) : null}
         <ul className="flex flex-col divide-y divide-border p-5 pt-2 sm:p-6 sm:pt-2">
           {rows.map((r) => (
             <li key={r.target} className="flex items-center justify-between gap-3 py-2.5">

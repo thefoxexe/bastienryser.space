@@ -148,6 +148,28 @@ export async function deleteRecording(id: string): Promise<FormState> {
 }
 
 // ---------------------------------------------------------------------------
+// Dossiers de cours dans Notion
+// ---------------------------------------------------------------------------
+
+/** Crée (ou retrouve) dans la page des cours un dossier Notion pour chaque cours qui n'en a pas. */
+async function courseFolders(explicit = false): Promise<FormState> {
+  const res = await callEdgeFunction<EdgeResult & { created?: number; linked?: number; skipped?: boolean }>("pocket", { action: "course_folders" }, 60_000);
+  if (!res?.ok) return { error: edgeError(res, "Dossiers Notion impossibles à créer.") };
+  if (res.skipped) return explicit ? { error: "Connecte Notion et choisis d'abord la page des cours (ex. « Semestre 5 »)." } : { ok: true };
+  const parts = [];
+  if (res.created) parts.push(`${res.created} dossier${res.created > 1 ? "s" : ""} créé${res.created > 1 ? "s" : ""}`);
+  if (res.linked) parts.push(`${res.linked} déjà existant${res.linked > 1 ? "s" : ""} relié${res.linked > 1 ? "s" : ""}`);
+  return { ok: true, message: parts.length ? `Notion : ${parts.join(", ")}.` : "Tous les cours ont déjà leur dossier." };
+}
+
+export async function syncCourseFolders(): Promise<FormState> {
+  await requireAdmin();
+  const res = await courseFolders(true);
+  refresh();
+  return res;
+}
+
+// ---------------------------------------------------------------------------
 // Horaire
 // ---------------------------------------------------------------------------
 
@@ -181,8 +203,9 @@ export async function addSlot(_prev: FormState, formData: FormData): Promise<For
     .from("schedule_slots")
     .insert({ course_id: await courseIdFor(d.course), weekday: d.weekday, starts: d.starts, ends: d.ends, location: d.location || null });
   if (error) return { error: "Créneau impossible à ajouter." };
+  const folders = await courseFolders();
   refresh();
-  return { ok: true, nonce: Date.now() };
+  return { ok: true, nonce: Date.now(), message: folders.message, error: folders.error };
 }
 
 export async function deleteSlot(id: string): Promise<FormState> {
@@ -231,8 +254,10 @@ export async function importSlots(slots: ReadSlot[], replace: boolean): Promise<
   }
   const { error } = await supabase.from("schedule_slots").insert(rows);
   if (error) return { error: "Import impossible." };
+  const folders = await courseFolders();
   refresh();
-  return { ok: true, message: `${rows.length} créneau${rows.length > 1 ? "x" : ""} importé${rows.length > 1 ? "s" : ""}.` };
+  const done = `${rows.length} créneau${rows.length > 1 ? "x" : ""} importé${rows.length > 1 ? "s" : ""}.`;
+  return { ok: true, message: folders.message ? `${done} ${folders.message}` : done, error: folders.error };
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +284,14 @@ export async function linkNotionPage(target: string, pageId: string, url: string
   const [type, ref] = target.split(":");
   let error: unknown = null;
   if (type === "inbox") ({ error } = await supabase.from("pocket_settings").update({ notion_inbox_page_id: pageId, notion_inbox_url: url }).eq("id", true));
+  else if (type === "courses") {
+    ({ error } = await supabase.from("pocket_settings").update({ notion_courses_page_id: pageId, notion_courses_url: url }).eq("id", true));
+    if (!error) {
+      const res = await courseFolders();
+      refresh();
+      return res;
+    }
+  }
   else if (type === "course" && uuid.safeParse(ref).success) ({ error } = await supabase.from("courses").update({ notion_page_id: pageId, notion_url: url }).eq("id", ref));
   else if (type === "business" && uuid.safeParse(ref).success) ({ error } = await supabase.from("businesses").update({ notion_page_id: pageId, notion_url: url }).eq("id", ref));
   else return { error: "Destination inconnue." };
@@ -272,6 +305,7 @@ export async function unlinkNotionPage(target: string): Promise<FormState> {
   const supabase = await createClient();
   const [type, ref] = target.split(":");
   if (type === "inbox") await supabase.from("pocket_settings").update({ notion_inbox_page_id: null, notion_inbox_url: null }).eq("id", true);
+  else if (type === "courses") await supabase.from("pocket_settings").update({ notion_courses_page_id: null, notion_courses_url: null }).eq("id", true);
   else if (type === "course" && uuid.safeParse(ref).success) await supabase.from("courses").update({ notion_page_id: null, notion_url: null }).eq("id", ref);
   else if (type === "business" && uuid.safeParse(ref).success) await supabase.from("businesses").update({ notion_page_id: null, notion_url: null }).eq("id", ref);
   refresh();

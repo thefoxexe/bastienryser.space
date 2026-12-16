@@ -75,14 +75,14 @@ export default async function PocketSettingsPage() {
       <Card className="lg:row-span-2">
         <CardHeader
           title="Intelligence artificielle"
-          description="Range les enregistrements hors horaire et écrit les fiches. Prix en dollars par million de jetons (entrée / sortie)."
+          description="Range les enregistrements hors horaire et écrit les fiches."
           action={status?.claude ? ok(true, "Clé Claude prête") : null}
         />
         <div className="p-5 pt-4 sm:p-6 sm:pt-4">
           <AiForm model={settings.ai_model} enabled={settings.enabled} />
           <p className="mt-4 text-[12px] leading-relaxed text-muted">
-            Ordre de grandeur pour un cours d&apos;une heure (environ 20 000 jetons lus, 3 000 écrits) : Opus 5.5 ≈ 0,14 $, Sonnet 5.5 ≈ 0,07 $, Haiku 5.5 ≈ 0,004 $. Claude
-            utilise la même clé que tes agents (secret ANTHROPIC_API_KEY sur Supabase).
+            Prix estimés pour un cours d&apos;une heure (environ 20 000 jetons lus, 3 000 écrits), d&apos;après le tarif public d&apos;Anthropic. Avec Sonnet et deux cours par
+            jour : environ 3 $ par mois. Claude utilise la même clé que tes agents (secret ANTHROPIC_API_KEY sur Supabase).
           </p>
         </div>
       </Card>

@@ -22,6 +22,7 @@ import {
   runNow,
   saveAi,
   saveRecipe,
+  syncCourseFolders,
   searchNotion,
   simulate,
   unlinkNotionPage,
@@ -212,6 +213,7 @@ export function SlotForm({ courses }: { courses: string[] }) {
         </Button>
       </div>
       <FormError message={state.error} />
+      <FormSuccess message={state.message} />
     </form>
   );
 }
@@ -307,6 +309,7 @@ export function ScheduleImport() {
         </div>
       ) : null}
       <FormSuccess message={result.message} />
+      {result.ok ? <FormError message={result.error} /> : null}
     </div>
   );
 }
@@ -530,6 +533,32 @@ export function CopyField({ value }: { value: string }) {
       >
         {copied ? <Check /> : <Copy />} {copied ? "Copié" : "Copier"}
       </Button>
+    </div>
+  );
+}
+
+export function SyncFoldersButton({ disabled }: { disabled?: boolean }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<FormState>({});
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={pending || disabled}
+        onClick={() =>
+          start(async () => {
+            setMsg(await syncCourseFolders());
+            router.refresh();
+          })
+        }
+      >
+        {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} Créer les dossiers manquants
+      </Button>
+      <FormError message={msg.error} />
+      <FormSuccess message={msg.message} />
     </div>
   );
 }

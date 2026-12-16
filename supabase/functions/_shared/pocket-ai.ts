@@ -115,13 +115,14 @@ export type Context = {
   courses: string[];
 };
 
-export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string }) {
+export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null }) {
   const system = [
     "Tu ranges les enregistrements audio de Bastien (étudiant et entrepreneur en Suisse romande).",
     "Types : « cours » (un cours ou une formation), « reunion » (échange avec un client, un associé, un fournisseur), « idee » (Bastien qui parle seul d'une idée, d'un plan), « autre ».",
     "Business : uniquement si l'enregistrement concerne clairement l'un d'eux (indice : le sujet, le client, les mots-clés, les projets en cours). Un site web pour un client relève de l'agence web.",
     "Cours : uniquement un nom de la liste, s'il correspond clairement.",
     "Confiance basse (< 0.6) quand tu hésites : Bastien choisira lui-même.",
+    "Si l'horaire indique un cours à ce moment, vérifie d'après le contenu que c'est bien ce cours (enseignant, matière, notions). Un appel, une discussion privée ou une idée enregistrés pendant ce créneau ne sont pas un cours : donne alors le vrai type.",
   ].join("\n");
   const list = ctx.businesses
     .map((b) => `- ${b.slug} : ${b.name}${b.description ? ` (${b.description})` : ""}${b.websites.length ? ` · ${b.websites.join(", ")}` : ""}${b.projects.length ? ` · projets : ${b.projects.join(", ")}` : ""}`)
@@ -131,6 +132,7 @@ export function classify(p: Provider, ctx: Context, rec: { title: string | null;
     `Cours : ${ctx.courses.length ? ctx.courses.join(", ") : "(aucun)"}`,
     `Titre Pocket : ${rec.title ?? "(aucun)"}`,
     `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
+    `D'après l'horaire : ${rec.scheduled ? `cours « ${rec.scheduled} » à ce moment` : "aucun cours à ce moment"}`,
     `Contenu (début) :\n${rec.text.slice(0, 12_000)}`,
   ].join("\n\n");
   return askJson<Classification>(p, system, user, classifySchema, 1500);

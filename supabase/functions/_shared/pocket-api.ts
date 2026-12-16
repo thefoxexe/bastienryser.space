@@ -80,11 +80,20 @@ function summaryParts(s: unknown) {
 export function toRecording(r: Obj): PocketRecording {
   const { summary, actions } = summaryParts(r.summarizations);
   const duration = Number(r.duration);
+  const seconds = Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null;
+  // L'heure de DÉBUT : `recording_at` ; à défaut, la date d'envoi (`created_at`, prise en fin d'enregistrement) moins la durée.
+  const createdAt = typeof r.created_at === "string" ? r.created_at : null;
+  const startedAt =
+    typeof r.recording_at === "string"
+      ? r.recording_at
+      : createdAt
+        ? new Date(new Date(createdAt).getTime() - (seconds ?? 0) * 1000).toISOString()
+        : null;
   return {
     pocketId: String(r.id),
     title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : null,
-    recordedAt: typeof r.recording_at === "string" ? r.recording_at : typeof r.created_at === "string" ? r.created_at : null,
-    durationS: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
+    recordedAt: startedAt,
+    durationS: seconds,
     language: typeof r.language === "string" ? r.language : null,
     state: typeof r.state === "string" ? r.state : null,
     transcript: transcriptText(r.transcript),

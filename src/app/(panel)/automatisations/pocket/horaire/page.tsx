@@ -21,7 +21,7 @@ export default async function SchedulePage() {
       <Card>
         <CardHeader
           title="Ta semaine"
-          description="Un enregistrement fait pendant un créneau (10 minutes avant à 15 minutes après) est rangé dans ce cours, sans IA. Hors créneau, l'IA devine ; si elle hésite, il t'attend dans « À ranger »."
+          description="Un enregistrement qui commence pendant un créneau (dès 10 minutes avant le début, jusqu'à la fin) est rangé dans ce cours, sans IA. Hors créneau, l'IA devine ; si elle hésite, il t'attend dans « À ranger »."
         />
         <div className="grid gap-3 p-5 pt-4 sm:grid-cols-2 sm:p-6 sm:pt-4 lg:grid-cols-5">
           {days.map((d) => (

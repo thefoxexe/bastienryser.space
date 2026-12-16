@@ -80,7 +80,7 @@ export default async function PocketPage() {
                   </div>
                   <ClassifyForm
                     id={r.id}
-                    kind={r.kind}
+                    kind={r.kind ?? (r.course_id ? "cours" : r.business_id ? "reunion" : null)}
                     target={r.course_id ? `course:${r.course_id}` : r.business_id ? `business:${r.business_id}` : ""}
                     courses={courseTargets}
                     businesses={bizTargets}

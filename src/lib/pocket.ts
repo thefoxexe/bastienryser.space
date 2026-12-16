@@ -15,6 +15,8 @@ export type PocketSettings = {
   ai_model: string;
   notion_inbox_page_id: string | null;
   notion_inbox_url: string | null;
+  notion_courses_page_id: string | null;
+  notion_courses_url: string | null;
   webhook_token: string;
   last_polled_at: string | null;
   last_error: string | null;
@@ -60,6 +62,8 @@ export async function pocketSettings(): Promise<PocketSettings | null> {
     ai_model: data.ai_model,
     notion_inbox_page_id: data.notion_inbox_page_id,
     notion_inbox_url: data.notion_inbox_url,
+    notion_courses_page_id: data.notion_courses_page_id ?? null,
+    notion_courses_url: data.notion_courses_url ?? null,
     webhook_token: data.webhook_token,
     last_polled_at: data.last_polled_at,
     last_error: data.last_error,
