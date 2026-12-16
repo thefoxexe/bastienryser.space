@@ -103,7 +103,9 @@ export async function cyberlearnList(db: SupabaseClient, token: string, userId: 
         found++;
       } else if (f.modified && seen.get(f.id) && new Date(seen.get(f.id) as string).getTime() !== new Date(f.modified).getTime()) {
         // Le prof a remplacé le fichier : on le relit.
-        await db.from("course_documents").update(row).eq("external_id", f.id);
+        // La branche reste celle où le fichier se trouve (tu as pu le déplacer).
+        const { course_id: _keep, ...rest } = row;
+        await db.from("course_documents").update(rest).eq("external_id", f.id);
         found++;
       }
     }
@@ -111,14 +113,23 @@ export async function cyberlearnList(db: SupabaseClient, token: string, userId: 
   return { courses: remote.length, mapped, found };
 }
 
-/** Télécharge et lit les PDF en attente, jusqu'à l'échéance donnée (les fonctions ont un temps limité). */
-export async function downloadPending(db: SupabaseClient, token: string | null, deadline: number, limit = 8) {
-  const { data } = await db
+/**
+ * Télécharge et lit les PDF en attente, jusqu'à l'échéance donnée (les fonctions ont un temps limité).
+ * Appelé pour UNE branche au moment où on en a besoin (une séance de ce cours arrive, un examen à préparer) :
+ * rien n'est lu en masse.
+ */
+export async function downloadPending(db: SupabaseClient, token: string | null, deadline: number, opts: { limit?: number; courseId?: string; source?: "depot" | "cyberlearn" } = {}) {
+  let q = db
     .from("course_documents")
     .select("id, source, filename, file_url, storage_path, mimetype")
     .eq("status", "pending")
-    .order("created_at")
-    .limit(limit);
+    // Les plus récents d'abord : la matière du moment compte plus que celle du début du semestre.
+    .order("modified_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(opts.limit ?? 8);
+  if (opts.courseId) q = q.eq("course_id", opts.courseId);
+  if (opts.source) q = q.eq("source", opts.source);
+  const { data } = await q;
   let done = 0;
   for (const d of (data ?? []) as { id: string; source: string; filename: string; file_url: string | null; storage_path: string | null; mimetype: string | null }[]) {
     if (Date.now() > deadline) break;

@@ -274,6 +274,8 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   // 3. La fiche.
   const { data: recipe } = await db.from("pocket_recipes").select("instructions").eq("kind", kind).maybeSingle();
   // Un cours : les PDF du prof les plus proches de la séance partent avec la transcription.
+  // Les PDF de CE cours sont lus maintenant (45 secondes au plus, les plus récents d'abord), pas avant.
+  if (kind === "cours" && courseId) await readCourse(db, s, courseId, 45).catch((e) => console.error("supports", e));
   const supports = kind === "cours" && courseId ? await supportsFor(db, courseId, text).catch(() => []) : [];
   const sheet = await writeSheet(ai, (recipe?.instructions as string) ?? "Résumé clair et structuré.", {
     title: title ?? LABEL[kind],
@@ -526,11 +528,12 @@ async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; s
       }
     }
   }
+  // En arrière-plan, seulement ce que tu as déposé toi-même ; Cyberlearn est lu branche par branche, à la demande.
   let read = 0;
   try {
-    read = await downloadPending(db, token, deadline);
+    read = await downloadPending(db, token, deadline, { source: "depot" });
   } catch (e) {
-    await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+    console.error("dépôts", e);
   }
   // Une préparation coupée net (délai dépassé) est marquée en erreur après 15 minutes.
   await db
@@ -539,6 +542,17 @@ async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; s
     .eq("status", "processing")
     .lt("updated_at", new Date(Date.now() - 15 * 60_000).toISOString());
   return { found, read };
+}
+
+/** Lit les supports en attente d'une branche, dans le temps donné. */
+async function readCourse(db: SupabaseClient, s: Settings, courseId: string, seconds: number) {
+  const token = await readToken(db, s.cyberlearn_token_ref);
+  try {
+    return await downloadPending(db, token, Date.now() + seconds * 1000, { courseId, limit: 40 });
+  } catch (e) {
+    await db.from("pocket_settings").update({ cyberlearn_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+    return 0;
+  }
 }
 
 const EXAM_TITLE: Record<ExamKind, string> = { resume: "Résumé d'examen", formulaire: "Formulaire", questions: "Questions d'entraînement" };
@@ -563,6 +577,7 @@ async function processExam(db: SupabaseClient, id: string) {
       .order("recorded_at", { ascending: true });
     const day = (iso: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long" }).format(new Date(iso));
     const sessions = ((rows ?? []) as { recorded_at: string | null; created_at: string; result: Sheet }[]).map((r) => ({ date: day(r.recorded_at ?? r.created_at), sheet: r.result }));
+    await readCourse(db, s, prep.course_id as string, 60);
     const docs = await allSupports(db, prep.course_id as string);
     if (!sessions.length && !docs.length) throw new Error("Rien à réviser pour ce cours : aucune fiche de séance ni aucun support lu.");
     const kind = prep.kind as ExamKind;

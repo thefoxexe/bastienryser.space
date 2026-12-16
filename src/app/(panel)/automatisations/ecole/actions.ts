@@ -45,7 +45,7 @@ export async function syncCyberlearn(): Promise<FormState> {
   const res = await callEdgeFunction<EdgeResult>("pocket", { action: "cyberlearn_sync" }, 90_000);
   if (!res?.ok) return { error: edgeError(res, "Synchronisation impossible.") };
   refresh();
-  return { ok: true, message: `${plural(res.courses ?? 0, "cours")}, ${plural(res.found ?? 0, "nouveau fichier")}${res.mapped ? `, ${plural(res.mapped, "cours relié")}` : ""}. Les PDF se lisent en arrière-plan.` };
+  return { ok: true, message: `${plural(res.courses ?? 0, "cours")}, ${plural(res.found ?? 0, "nouveau fichier")}${res.mapped ? `, ${plural(res.mapped, "cours relié")}` : ""}. Les PDF sont lus au moment où une séance de la branche arrive.` };
 }
 
 /** Relie un cours Cyberlearn à un cours de l'horaire (ou l'écarte) ; ses fichiers suivent. */
@@ -56,9 +56,13 @@ export async function mapCyberlearn(id: number, value: string): Promise<FormStat
   const courseId = ignored || !value ? null : value;
   if (courseId && !uuid.safeParse(courseId).success) return { error: "Cours inconnu." };
   const supabase = await createClient();
+  const { data: before } = await supabase.from("cyberlearn_courses").select("course_id").eq("id", id).maybeSingle();
   const { error } = await supabase.from("cyberlearn_courses").update({ course_id: courseId, ignored, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) return { error: "Enregistrement impossible." };
-  await supabase.from("course_documents").update({ course_id: courseId }).eq("cyberlearn_course_id", id);
+  // Les fichiers suivent, sauf ceux que tu as déplacés toi-même dans une autre branche.
+  const old = (before?.course_id as string | null) ?? null;
+  const docs = supabase.from("course_documents").update({ course_id: courseId }).eq("cyberlearn_course_id", id);
+  await (old ? docs.or(`course_id.eq.${old},course_id.is.null`) : docs.is("course_id", null));
   refresh();
   return { ok: true };
 }
@@ -162,4 +166,43 @@ export async function prepareExam(_prev: FormState, formData: FormData): Promise
   }
   refresh();
   return { ok: true, nonce: Date.now(), message: "C'est parti : ça prend 2 à 5 minutes. Tu reçois une notification quand la page est dans Notion." };
+}
+
+// ---------------------------------------------------------------------------
+// Explorateur : ouvrir, déplacer, retirer.
+// ---------------------------------------------------------------------------
+
+/** Un lien d'une heure vers le fichier gardé ; sinon la page Cyberlearn. */
+export async function openDoc(id: string): Promise<{ url?: string; error?: string }> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Fichier inconnu." };
+  const supabase = await createClient();
+  const { data } = await supabase.from("course_documents").select("storage_path, file_url").eq("id", id).maybeSingle();
+  if (!data) return { error: "Fichier introuvable." };
+  if (data.storage_path) {
+    const { data: signed } = await supabase.storage.from("course-docs").createSignedUrl(data.storage_path as string, 3600);
+    if (signed?.signedUrl) return { url: signed.signedUrl };
+  }
+  if (data.file_url) return { url: String(data.file_url).replace("/webservice/pluginfile.php", "/pluginfile.php") };
+  return { error: "Ce fichier n'est pas encore téléchargé." };
+}
+
+/** Déplace des fichiers dans une autre branche (null : « Sans branche »). */
+export async function moveDocs(ids: string[], courseId: string | null): Promise<FormState> {
+  await requireAdmin();
+  if (!ids.length || ids.some((i) => !uuid.safeParse(i).success) || (courseId && !uuid.safeParse(courseId).success)) return { error: "Déplacement invalide." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("course_documents").update({ course_id: courseId, updated_at: new Date().toISOString() }).in("id", ids.slice(0, 500));
+  if (error) return { error: "Déplacement impossible." };
+  refresh();
+  return { ok: true };
+}
+
+export async function deleteDocs(ids: string[]): Promise<FormState> {
+  await requireAdmin();
+  for (const id of ids.slice(0, 200)) {
+    const res = await deleteDoc(id);
+    if (res.error) return res;
+  }
+  return { ok: true };
 }

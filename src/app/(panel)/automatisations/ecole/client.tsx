@@ -2,12 +2,12 @@
 
 import { useActionState, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, FileUp, Loader2, RotateCw, Trash2 } from "lucide-react";
+import { Check, Copy, FileUp, Loader2, RotateCw } from "lucide-react";
 import { Button, FormError, FormSuccess, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { EXAM_KINDS } from "@/lib/school-shared";
 import { createUploadClient } from "@/lib/supabase/browser";
-import { connectCyberlearn, deleteDoc, mapCyberlearn, prepareDocUpload, prepareExam, readDocsNow, recordDoc, retryDocs, syncCyberlearn, type FormState } from "./actions";
+import { connectCyberlearn, mapCyberlearn, prepareDocUpload, prepareExam, readDocsNow, recordDoc, syncCyberlearn, type FormState } from "./actions";
 
 /** Un bouton qui lance une action et affiche son résultat. */
 export function RunAction({ run, label, disabled, icon = true }: { run: () => Promise<FormState>; label: string; disabled?: boolean; icon?: boolean }) {
@@ -40,13 +40,7 @@ export function SyncCyberlearnButton({ disabled }: { disabled?: boolean }) {
   return <RunAction run={syncCyberlearn} label="Synchroniser maintenant" disabled={disabled} />;
 }
 
-export function ReadNowButton() {
-  return <RunAction run={readDocsNow} label="Lire les fichiers en attente" />;
-}
 
-export function RetryErrorsButton() {
-  return <RunAction run={() => retryDocs()} label="Relire les erreurs" />;
-}
 
 // ---------------------------------------------------------------------------
 // Cyberlearn
@@ -201,36 +195,6 @@ export function DocDrop({ courses, courseId }: { courses: { id: string; name: st
       <input ref={input} type="file" accept="application/pdf,.pdf,.txt,.md" multiple hidden onChange={(e) => upload(e.target.files)} />
       <FormError message={error} />
       <FormSuccess message={done} />
-    </div>
-  );
-}
-
-export function DocActions({ id, status }: { id: string; status: string }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const run = (fn: () => Promise<FormState>, confirm?: string) => {
-    if (confirm && !window.confirm(confirm)) return;
-    start(async () => {
-      await fn().catch(() => null);
-      router.refresh();
-    });
-  };
-  return (
-    <div className="flex shrink-0 items-center">
-      {status === "error" ? (
-        <button type="button" disabled={pending} onClick={() => run(() => retryDocs(id))} className="grid size-8 place-items-center rounded-full text-faint hover:bg-fill-strong hover:text-text" aria-label="Relire">
-          {pending ? <Loader2 className="size-4 animate-spin" /> : <RotateCw className="size-4" />}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => run(() => deleteDoc(id), "Retirer ce fichier ? L'IA ne s'en servira plus.")}
-        className="grid size-8 place-items-center rounded-full text-faint hover:bg-fill-strong hover:text-danger"
-        aria-label="Retirer"
-      >
-        <Trash2 className="size-4" />
-      </button>
     </div>
   );
 }

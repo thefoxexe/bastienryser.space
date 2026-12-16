@@ -19,6 +19,9 @@ export type CourseDoc = {
   error: string | null;
   modified_at: string | null;
   created_at: string;
+  /** Le fichier est gardé dans le stockage du panel. */
+  stored: boolean;
+  /** La page Cyberlearn du fichier (ouverte avec ta session du navigateur). */
   url: string | null;
 };
 export type ExamPrep = { id: string; course_id: string; kind: ExamKind; focus: string | null; status: "queued" | "processing" | "done" | "error"; notion_url: string | null; error: string | null; created_at: string };
@@ -39,26 +42,22 @@ export async function listCyberlearnCourses(): Promise<CyberlearnCourse[]> {
   return (data ?? []) as CyberlearnCourse[];
 }
 
-/** Les supports, avec un lien : le fichier gardé (lien signé d'une heure), sinon la page Cyberlearn. */
+/** Les supports. Le fichier gardé s'ouvre par un lien signé demandé au clic (openDoc) ; sinon, la page Cyberlearn. */
 export async function listDocuments(courseId?: string): Promise<CourseDoc[]> {
   const supabase = await createClient();
   let q = supabase
     .from("course_documents")
     .select("id, course_id, cyberlearn_course_id, source, section, filename, size, pages, status, error, modified_at, created_at, storage_path, file_url")
-    .order("modified_at", { ascending: false, nullsFirst: false })
-    .order("created_at", { ascending: false })
-    .limit(500);
+    .order("filename")
+    .limit(3000);
   if (courseId) q = q.eq("course_id", courseId);
   const { data } = await q;
-  const rows = (data ?? []) as (Omit<CourseDoc, "url"> & { storage_path: string | null; file_url: string | null })[];
-  const stored = rows.filter((r) => r.storage_path);
-  const signed = stored.length ? ((await supabase.storage.from("course-docs").createSignedUrls(stored.map((r) => r.storage_path!), 3600)).data ?? []) : [];
-  const urls = new Map(stored.map((r, i) => [r.id, signed[i]?.signedUrl ?? null]));
-  return rows.map(({ file_url, ...r }) => ({
+  const rows = (data ?? []) as (Omit<CourseDoc, "url" | "stored"> & { storage_path: string | null; file_url: string | null })[];
+  return rows.map(({ file_url, storage_path, ...r }) => ({
     ...r,
-    storage_path: undefined,
     size: Number(r.size),
-    url: urls.get(r.id) ?? (file_url ? file_url.replace(`${MOODLE}/webservice/pluginfile.php`, `${MOODLE}/pluginfile.php`) : null),
+    stored: !!storage_path,
+    url: file_url ? file_url.replace(`${MOODLE}/webservice/pluginfile.php`, `${MOODLE}/pluginfile.php`) : null,
   }));
 }
 

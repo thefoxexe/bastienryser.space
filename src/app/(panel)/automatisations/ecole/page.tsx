@@ -57,7 +57,7 @@ export default async function SchoolPage() {
               title={c.name}
               description={[
                 `${n} séance${n > 1 ? "s" : ""} enregistrée${n > 1 ? "s" : ""}`,
-                `${ready} support${ready > 1 ? "s" : ""} lu${ready > 1 ? "s" : ""}${waiting ? ` (${waiting} en attente)` : ""}`,
+                `${mine.length} document${mine.length > 1 ? "s" : ""}`,
                 fromCyber.length ? `Cyberlearn : ${fromCyber.map((r) => r.name).join(", ")}` : cyber.connected ? "pas relié à Cyberlearn" : null,
               ]
                 .filter(Boolean)
@@ -74,11 +74,11 @@ export default async function SchoolPage() {
               <div className="flex flex-col gap-3">
                 <h3 className="text-[13px] font-medium text-muted">Préparer un examen</h3>
                 {c.notion_page_id ? (
-                  <ExamForm courseId={c.id} disabled={!n && !ready} />
+                  <ExamForm courseId={c.id} disabled={!n && !ready && !waiting} />
                 ) : (
                   <p className="text-[13px] text-muted">Ce cours n&apos;a pas encore de page Notion : synchronise l&apos;horaire (onglet Horaire).</p>
                 )}
-                {!n && !ready ? <p className="text-[13px] text-faint">Rien à réviser pour l&apos;instant : ni séance enregistrée, ni support lu.</p> : null}
+                {!n && !ready && !waiting ? <p className="text-[13px] text-faint">Rien à réviser pour l&apos;instant : ni séance enregistrée, ni support lu.</p> : null}
                 {history.length ? (
                   <ul className="flex flex-col divide-y divide-border">
                     {history.map((p) => (
