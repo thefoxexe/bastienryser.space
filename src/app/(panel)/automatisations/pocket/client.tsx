@@ -18,12 +18,14 @@ import {
   ignoreRecording,
   importSlots,
   linkNotionPage,
+  listSemesters,
   readScheduleFile,
   reprocess,
   runNow,
   saveAi,
   saveRecipe,
   syncCourseFolders,
+  syncSchedule,
   searchNotion,
   simulate,
   unlinkNotionPage,
@@ -566,6 +568,93 @@ function RunAction({ run, label, disabled }: { run: () => Promise<FormState>; la
       >
         {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} {label}
       </Button>
+      <FormError message={msg.error} />
+      <FormSuccess message={msg.message} />
+    </div>
+  );
+}
+
+/** Horaire → Notion : la page du semestre, puis une page détaillée par cours. */
+export function ScheduleNotionSync({ current, connected, courses, linkedCourses }: { current: { title: string; url: string } | null; connected: boolean; courses: number; linkedCourses: number }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<FormState>({});
+  const [pages, setPages] = useState<NotionPage[] | null>(null);
+  const [choice, setChoice] = useState("");
+  const [changing, setChanging] = useState(!current);
+
+  const load = () =>
+    start(async () => {
+      setMsg({});
+      const res = await listSemesters();
+      if (res.error) return setMsg({ error: res.error });
+      setPages(res.pages ?? []);
+      setChoice(res.pages?.[0]?.id ?? "");
+    });
+  const sync = (pageId: string | null) =>
+    start(async () => {
+      setMsg({});
+      const res = await syncSchedule(pageId).catch(() => ({ error: "Panel mis à jour : recharge la page." }) as FormState);
+      setMsg(res);
+      if (res.ok) {
+        setChanging(false);
+        setPages(null);
+      }
+      router.refresh();
+    });
+
+  if (!connected) return <p className="text-[13px] text-muted">Connecte d&apos;abord Notion dans les réglages.</p>;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {current && !changing ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-[14px]">
+            Les cours vont dans{" "}
+            <a href={current.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline">
+              {current.title} <ExternalLink className="size-3.5" />
+            </a>
+            <span className="text-muted">
+              {" "}
+              · {linkedCourses} / {courses} cours avec leur page
+            </span>
+          </p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setChanging(true)}>
+            Changer
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {pages === null ? (
+            <Button type="button" variant="secondary" disabled={pending} onClick={load} className="w-fit">
+              {pending ? <Loader2 className="animate-spin" /> : <Search />} Trouver mes semestres dans Notion
+            </Button>
+          ) : pages.length ? (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Select value={choice} onChange={(e) => setChoice(e.target.value)} className="min-w-0 flex-1">
+                {pages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title || "Sans titre"}
+                  </option>
+                ))}
+              </Select>
+              {current ? (
+                <Button type="button" variant="ghost" onClick={() => setChanging(false)}>
+                  Annuler
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted">Aucune page visible : dans Notion, sur GC3, « … » → Connexions → ajoute l&apos;intégration, puis réessaie.</p>
+          )}
+        </div>
+      )}
+
+      <div>
+        <Button type="button" disabled={pending || (changing ? !choice : !current)} onClick={() => sync(changing ? choice : null)}>
+          {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} Synchroniser l&apos;horaire avec Notion
+        </Button>
+      </div>
       <FormError message={msg.error} />
       <FormSuccess message={msg.message} />
     </div>

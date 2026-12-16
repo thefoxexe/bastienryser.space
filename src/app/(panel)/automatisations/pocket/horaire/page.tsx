@@ -2,12 +2,19 @@ import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui";
 import { listCourses, listSlots, pocketSettings, WEEKDAYS } from "@/lib/pocket";
-import { DeleteCourseButton, DeleteSlotButton, ScheduleImport, SlotForm } from "../client";
+import { DeleteCourseButton, DeleteSlotButton, ScheduleImport, ScheduleNotionSync, SlotForm } from "../client";
 import { NotInstalled } from "../not-installed";
 
 export const metadata: Metadata = { title: "Horaire · Pocket" };
 
 const hm = (t: string) => t.slice(0, 5);
+
+/** « https://www.notion.so/Semestre-5-1a2b… » → « Semestre 5 ». */
+function titleFromUrl(url: string) {
+  const last = decodeURIComponent(url.split("?")[0].split("/").pop() ?? "");
+  const name = last.replace(/-?[0-9a-f]{32}$/i, "").replace(/-/g, " ").trim();
+  return name || "ta page de semestre";
+}
 
 export default async function SchedulePage() {
   const settings = await pocketSettings();
@@ -18,6 +25,18 @@ export default async function SchedulePage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <Card>
+        <CardHeader title="Dans Notion" description="Chaque cours de ton horaire a sa page dans ton semestre : son horaire, sa salle, puis ses fiches de cours en sous-pages." />
+        <div className="p-5 pt-4 sm:p-6 sm:pt-4">
+          <ScheduleNotionSync
+            connected={settings.notion}
+            current={settings.notion_courses_url ? { title: titleFromUrl(settings.notion_courses_url), url: settings.notion_courses_url } : null}
+            courses={courses.length}
+            linkedCourses={courses.filter((c) => c.notion_page_id).length}
+          />
+        </div>
+      </Card>
+
       <Card>
         <CardHeader
           title="Ta semaine"

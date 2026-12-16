@@ -354,18 +354,41 @@ async function processQueue(db: SupabaseClient, only?: string) {
  * Un dossier Notion pour chaque cours qui n'en a pas, dans la page des cours (ex. « Semestre 5 »).
  * Une sous-page du même nom qui existe déjà est reprise telle quelle : rien n'est créé en double.
  */
+const DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+
+/** Le contenu d'une page de cours neuve : son horaire, puis la place des fiches. */
+function courseBlocks(slots: { weekday: number; starts: string; ends: string; location: string | null }[]) {
+  const lines = slots
+    .sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts))
+    .map((x) => `${DAYS[x.weekday - 1]} · ${x.starts.slice(0, 5)} – ${x.ends.slice(0, 5)}${x.location ? ` · ${x.location}` : ""}`);
+  return [
+    h2("Horaire"),
+    ...(lines.length ? lines.map(bullet) : [para("Pas encore de créneau.")]),
+    h2("Fiches"),
+    para("Chaque cours enregistré avec le Pocket arrive ici en sous-page : résumé, notions, définitions, schéma, questions de révision et retranscription complète."),
+  ];
+}
+
+/**
+ * Une page Notion détaillée pour chaque cours qui n'en a pas, dans la page des cours (ex. « Semestre 5 »).
+ * Une sous-page du même nom qui existe déjà est reprise telle quelle : rien n'est créé en double.
+ */
 async function courseFolders(db: SupabaseClient, s: Settings) {
   const parent = s.notion_courses_page_id;
   const token = await readToken(db, s.notion_key_ref);
   if (!parent || !token) return { created: 0, linked: 0, skipped: true };
-  const { data } = await db.from("courses").select("id, name").is("notion_page_id", null).order("name");
+  const [{ data }, { data: slots }] = await Promise.all([
+    db.from("courses").select("id, name").is("notion_page_id", null).order("name"),
+    db.from("schedule_slots").select("course_id, weekday, starts, ends, location"),
+  ]);
   const bare = (id: string | null) => (id ?? "").replace(/-/g, "");
   const norm = (t: string) => t.trim().toLocaleLowerCase("fr");
   let created = 0;
   let linked = 0;
   for (const c of (data ?? []) as { id: string; name: string }[]) {
     const existing = (await searchPages(token, c.name, 20)).find((p) => bare(p.parent) === bare(parent) && norm(p.title) === norm(c.name));
-    const page = existing ?? (await createPage(token, parent, c.name, []));
+    const mine = ((slots ?? []) as { course_id: string; weekday: number; starts: string; ends: string; location: string | null }[]).filter((x) => x.course_id === c.id);
+    const page = existing ?? (await createPage(token, parent, c.name, courseBlocks(mine)));
     await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url }).eq("id", c.id);
     if (existing) linked++;
     else created++;
@@ -562,6 +585,25 @@ Deno.serve(async (req) => {
       }
       case "notion_setup": {
         return json({ ok: true, setup: await notionSetup(db, await settings(db)) });
+      }
+      case "notion_semesters": {
+        const token = await readToken(db, (await settings(db)).notion_key_ref);
+        if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
+        const found = (await searchPages(token, "semestre", 50)).filter((p) => /semestre/i.test(p.title));
+        return json({ ok: true, pages: found.length ? found : await searchPages(token, "", 50) });
+      }
+      case "schedule_sync": {
+        const s = await settings(db);
+        const token = await readToken(db, s.notion_key_ref);
+        if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
+        const pageId = String(body.page_id ?? "").trim();
+        if (pageId) {
+          const page = await getPage(token, pageId);
+          await db.from("pocket_settings").update({ notion_courses_page_id: page.id, notion_courses_url: page.url }).eq("id", true);
+          s.notion_courses_page_id = page.id;
+        }
+        if (!s.notion_courses_page_id) return json({ ok: false, error: "Choisis d'abord ta page de semestre." });
+        return json({ ok: true, ...(await courseFolders(db, s)) });
       }
       case "course_folders": {
         return json({ ok: true, ...(await courseFolders(db, await settings(db))) });
