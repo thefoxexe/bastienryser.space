@@ -8,7 +8,19 @@ import { AI_MODELS } from "@/lib/pocket-shared";
 import { createClient } from "@/lib/supabase/server";
 
 export type FormState = { ok?: boolean; error?: string; message?: string; nonce?: number };
-type EdgeResult = { ok?: boolean; error?: string; code?: string; message?: string; workspace?: string };
+type Setup = { skipped?: boolean; courses?: string | null; businesses?: string[]; created?: number; linked?: number };
+type EdgeResult = { ok?: boolean; error?: string; code?: string; message?: string; workspace?: string; setup?: Setup };
+
+/** Ce que l'analyse de Notion a relié, en une phrase. */
+function setupMessage(st: Setup | undefined) {
+  if (!st || st.skipped) return "";
+  const parts: string[] = [];
+  if (st.courses) parts.push(`les cours vont dans « ${st.courses} »`);
+  if (st.businesses?.length) parts.push(`dossiers reliés : ${st.businesses.join(", ")}`);
+  if (st.created) parts.push(`${st.created} dossier${st.created > 1 ? "s" : ""} de cours créé${st.created > 1 ? "s" : ""}`);
+  if (st.linked) parts.push(`${st.linked} dossier${st.linked > 1 ? "s" : ""} de cours existant${st.linked > 1 ? "s" : ""} repris`);
+  return parts.length ? `J'ai regardé ton Notion : ${parts.join(" ; ")}.` : "J'ai regardé ton Notion : rien de nouveau à relier.";
+}
 
 const refresh = () => revalidatePath("/automatisations/pocket", "layout");
 const uuid = z.string().uuid();
@@ -29,10 +41,21 @@ export async function connectKey(_prev: FormState, formData: FormData): Promise<
   await requireAdmin();
   const which = String(formData.get("which")) as keyof typeof KEY_ACTIONS;
   if (!(which in KEY_ACTIONS)) return { error: "Clé inconnue." };
-  const res = await callEdgeFunction<EdgeResult>("pocket", { action: KEY_ACTIONS[which], key: String(formData.get("key") ?? "") }, 25_000);
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: KEY_ACTIONS[which], key: String(formData.get("key") ?? "") }, 90_000);
   if (!res?.ok) return { error: edgeError(res, "Clé refusée.") };
   refresh();
-  return { ok: true, message: res.workspace ? `Connecté à l'espace « ${res.workspace} ».` : "Clé vérifiée et rangée dans le coffre.", nonce: Date.now() };
+  const base = res.workspace ? `Connecté à l'espace « ${res.workspace} ».` : "Clé vérifiée et rangée dans le coffre.";
+  return { ok: true, message: [base, setupMessage(res.setup)].filter(Boolean).join(" "), nonce: Date.now() };
+}
+
+/** Relit Notion : page du semestre en cours, dossiers des business, dossiers de cours manquants. */
+export async function analyseNotion(): Promise<FormState> {
+  await requireAdmin();
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "notion_setup" }, 90_000);
+  if (!res?.ok) return { error: edgeError(res, "Analyse impossible.") };
+  if (res.setup?.skipped) return { error: "Connecte d'abord Notion dans les réglages." };
+  refresh();
+  return { ok: true, message: setupMessage(res.setup) };
 }
 
 const aiSchema = z.object({ model: z.enum(AI_MODELS.map((m) => m.id) as [string, ...string[]]) });

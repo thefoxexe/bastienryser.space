@@ -8,6 +8,7 @@ import { cn } from "@/components/ui/cn";
 import { AI_MODELS, KIND_LABEL, WEEKDAYS, type PocketKind } from "@/lib/pocket-shared";
 import {
   addSlot,
+  analyseNotion,
   classifyRecording,
   connectKey,
   createNotionFolder,
@@ -31,7 +32,7 @@ import {
   type ReadSlot,
 } from "./actions";
 
-/** Destinations possibles d'un enregistrement ou d'une page Notion : « course:<id> », « business:<id> », « inbox ». */
+/** Destinations possibles d'un enregistrement ou d'une page Notion : « course:<id> », « business:<id> », « courses ». */
 export type Target = { value: string; label: string };
 
 // ---------------------------------------------------------------------------
@@ -137,7 +138,7 @@ export function ClassifyForm({ id, kind, target, courses, businesses }: { id: st
           ))}
         </Select>
         <Select name="target" defaultValue={target} key={k} className="min-w-0 flex-1">
-          <option value="">{k === "cours" ? "Choisir le cours" : "Aucun business (page « à classer »)"}</option>
+          <option value="">{k === "cours" ? "Choisir le cours" : "Aucun business (la fiche reste dans l'app)"}</option>
           {options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -538,6 +539,14 @@ export function CopyField({ value }: { value: string }) {
 }
 
 export function SyncFoldersButton({ disabled }: { disabled?: boolean }) {
+  return <RunAction run={syncCourseFolders} label="Créer les dossiers manquants" disabled={disabled} />;
+}
+
+export function AnalyseNotionButton({ disabled }: { disabled?: boolean }) {
+  return <RunAction run={analyseNotion} label="Analyser mon Notion" disabled={disabled} />;
+}
+
+function RunAction({ run, label, disabled }: { run: () => Promise<FormState>; label: string; disabled?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<FormState>({});
@@ -550,12 +559,12 @@ export function SyncFoldersButton({ disabled }: { disabled?: boolean }) {
         disabled={pending || disabled}
         onClick={() =>
           start(async () => {
-            setMsg(await syncCourseFolders());
+            setMsg(await run().catch(() => ({ error: "Panel mis à jour : recharge la page." })));
             router.refresh();
           })
         }
       >
-        {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} Créer les dossiers manquants
+        {pending ? <Loader2 className="animate-spin" /> : <RotateCw />} {label}
       </Button>
       <FormError message={msg.error} />
       <FormSuccess message={msg.message} />

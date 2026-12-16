@@ -64,9 +64,9 @@ export default async function PocketSettingsPage() {
         <div className="p-5 pt-4 sm:p-6 sm:pt-4">
           <Steps>
             <li>notion.so/profile/integrations → Nouvelle intégration interne (« Bastien&apos;s Space »).</li>
-            <li>Copie le « jeton d&apos;intégration interne » (ntn_…) et colle-le ici.</li>
-            <li>Dans Notion, sur ta page « Cours » (et celles des business) : « … » → Connexions → ajoute l&apos;intégration. Ses sous-pages suivent.</li>
-            <li>Onglet Notion : choisis quelle page sert de dossier à quoi.</li>
+            <li>Copie le « jeton d&apos;intégration interne » (ntn_…).</li>
+            <li>Dans Notion, sur ta page du haut (ex. « GC3 ») : « … » → Connexions → ajoute l&apos;intégration. Toutes ses sous-pages suivent.</li>
+            <li>Colle le jeton ici : l&apos;app regarde ton Notion, met les cours dans le semestre en cours et crée un dossier par cours.</li>
           </Steps>
           <KeyForm which="notion" connected={settings.notion} placeholder="Jeton d'intégration Notion (ntn_…)" />
         </div>

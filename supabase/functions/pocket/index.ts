@@ -250,8 +250,16 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
     courseId ? db.from("courses").select("name, notion_page_id").eq("id", courseId).maybeSingle() : Promise.resolve({ data: null }),
     businessId ? db.from("businesses").select("name, notion_page_id").eq("id", businessId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const where = course ? `Cours de ${course.name}` : biz ? biz.name : "À classer";
-  const target = (course?.notion_page_id as string | null) ?? (biz?.notion_page_id as string | null) ?? s.notion_inbox_page_id;
+  const where = course ? `Cours de ${course.name}` : biz ? biz.name : LABEL[kind];
+  const target = (course?.notion_page_id as string | null) ?? (biz?.notion_page_id as string | null) ?? null;
+  const token = await readToken(db, s.notion_key_ref);
+  // Pas de dossier Notion : ça attend dans l'app, sauf si c'est toi qui as choisi (la fiche reste alors dans l'app).
+  if (token && !target && by !== "toi") {
+    const why = "pas de dossier Notion pour ça : choisis où le ranger.";
+    await db.from("pocket_recordings").update({ status: "needs_review", kind: null, course_id: courseId, business_id: businessId, classified_by: null, reason: why, title, updated_at: new Date().toISOString() }).eq("id", row.id);
+    await sendAll(db, { title: "Pocket : à ranger", body: `${title ?? "Un enregistrement"} : ${why}`, url: "/automatisations/pocket", tag: `pocket-${row.id}` }).catch(() => {});
+    return;
+  }
 
   // 3. La fiche.
   const { data: recipe } = await db.from("pocket_recipes").select("instructions").eq("kind", kind).maybeSingle();
@@ -265,7 +273,6 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
 
   // 4. Notion (si branché).
   let notion: { id: string; url: string } | null = null;
-  const token = await readToken(db, s.notion_key_ref);
   if (token && target) {
     const day = row.recorded_at ? new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "short" }).format(new Date(row.recorded_at)) : null;
     const page = await createPage(token, target, `${day ? `${day} · ` : ""}${sheet.title}`, sheetBlocks(sheet, { ...row, kind, course_id: courseId, business_id: businessId }, where));
@@ -366,6 +373,42 @@ async function courseFolders(db: SupabaseClient, s: Settings) {
   return { created, linked, skipped: false };
 }
 
+/**
+ * À la connexion de Notion : regarde ce qui existe déjà. La page « Semestre N » du semestre en cours devient la page
+ * des cours (impair d'août à janvier, pair de février à juillet), et une page au nom exact d'un business devient son dossier.
+ * Rien n'est remplacé : seulement ce qui n'est pas encore relié.
+ */
+async function notionSetup(db: SupabaseClient, s: Settings) {
+  const token = await readToken(db, s.notion_key_ref);
+  if (!token) return { skipped: true, courses: null as string | null, businesses: [] as string[], created: 0, linked: 0 };
+  const pages = await searchPages(token, "", 100);
+  const norm = (t: string) => t.trim().toLocaleLowerCase("fr");
+  let courses: string | null = null;
+  if (!s.notion_courses_page_id) {
+    const month = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, month: "numeric" }).format(new Date()));
+    const odd = month >= 8 || month === 1;
+    const pick = pages
+      .map((p) => ({ p, n: Number(/semestre\s*(\d+)/i.exec(p.title)?.[1] ?? NaN) }))
+      .filter((x) => Number.isFinite(x.n) && x.n % 2 === (odd ? 1 : 0))
+      .sort((a, b) => b.n - a.n)[0];
+    if (pick) {
+      await db.from("pocket_settings").update({ notion_courses_page_id: pick.p.id, notion_courses_url: pick.p.url }).eq("id", true);
+      s.notion_courses_page_id = pick.p.id;
+      courses = pick.p.title;
+    }
+  }
+  const businesses: string[] = [];
+  const { data: biz } = await db.from("businesses").select("id, name").is("archived_at", null).is("notion_page_id", null);
+  for (const b of (biz ?? []) as { id: string; name: string }[]) {
+    const page = pages.find((p) => norm(p.title) === norm(b.name));
+    if (!page) continue;
+    await db.from("businesses").update({ notion_page_id: page.id, notion_url: page.url }).eq("id", b.id);
+    businesses.push(b.name);
+  }
+  const folders = await courseFolders(db, s);
+  return { skipped: false, courses, businesses, created: folders.created, linked: folders.linked };
+}
+
 async function run(db: SupabaseClient, force = false) {
   try {
     const s = await settings(db);
@@ -458,7 +501,7 @@ Deno.serve(async (req) => {
         if (key.length < 10) return json({ ok: false, error: "Jeton Notion invalide." });
         const me = await notionTest(key);
         await connectKey(db, "notion_key_ref", key, "notion");
-        return json({ ok: true, workspace: me.workspace });
+        return json({ ok: true, workspace: me.workspace, setup: await notionSetup(db, await settings(db)) });
       }
       case "connect_mistral": {
         const key = String(body.key ?? "").trim();
@@ -514,6 +557,9 @@ Deno.serve(async (req) => {
         if (!title) return json({ ok: false, error: "Donne un nom à la page." });
         const page = await createPage(token, String(body.parent_id ?? ""), title, [], undefined);
         return json({ ok: true, page });
+      }
+      case "notion_setup": {
+        return json({ ok: true, setup: await notionSetup(db, await settings(db)) });
       }
       case "course_folders": {
         return json({ ok: true, ...(await courseFolders(db, await settings(db))) });
