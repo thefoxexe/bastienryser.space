@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { AUTO_REFRESH } from "@/lib/social/networks";
 import type { SocialAccount } from "@/lib/types";
@@ -10,7 +11,8 @@ export type Alert =
 const SEVEN_DAYS = 7 * 86400_000;
 
 /** Ce qui demande une action : publications en échec, connexions qui expirent ou ont expiré. */
-export async function listAlerts(): Promise<Alert[]> {
+// Une seule lecture par requête : le menu, l'accueil et la grille du business la partagent.
+export const listAlerts = cache(async (): Promise<Alert[]> => {
   const supabase = await createClient();
   const soon = new Date(Date.now() + SEVEN_DAYS).toISOString();
 
@@ -46,4 +48,4 @@ export async function listAlerts(): Promise<Alert[]> {
       .filter((a) => !AUTO_REFRESH.includes(a.network) || a.status === "expired" || a.status === "error")
       .map((a): Alert => ({ kind: "account", business_id: a.business_id, account: a })),
   ];
-}
+});

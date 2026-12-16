@@ -35,11 +35,11 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
     );
   }
 
-  const [businesses, alerts, cookieStore, todo, timer] = await Promise.all([
+  const todo = todayCount().catch(() => 0);
+  const [businesses, alerts, cookieStore, timer] = await Promise.all([
     listBusinesses(),
     listAlerts(),
     cookies(),
-    todayCount().catch(() => 0),
     runningTimer().catch(() => null),
   ]);
   const themeCookie = cookieStore.get("theme")?.value;

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Settings } from "lucide-react";
+import { PreloadOfficeEngine } from "@/components/office/preload-engine";
 import { APP_ICONS } from "@/components/shell/app-icon";
 import { listAlerts } from "@/lib/alerts";
 import { appConnector } from "@/lib/app-stats";
@@ -64,6 +65,7 @@ export default async function BusinessHome({ params }: PageProps<"/b/[slug]">) {
       <Link href={base + settings.href} className="mx-auto mt-14 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] text-muted transition hover:bg-fill hover:text-text">
         <Settings className="size-3.5" /> Réglages du business
       </Link>
+      {grid.some((a) => a.id === "bureau") ? <PreloadOfficeEngine /> : null}
     </main>
   );
 }

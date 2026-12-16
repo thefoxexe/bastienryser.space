@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
@@ -22,19 +22,27 @@ export function Sidebar({
   businesses,
   email,
   theme,
-  todo = 0,
+  todo: todoPromise,
   timer = null,
 }: {
   businesses: SidebarBusiness[];
   email: string | null;
   theme: "light" | "dark" | "system";
-  /** Ce qui attend une action aujourd'hui (pastille de « Aujourd'hui »). */
-  todo?: number;
+  /** Ce qui attend une action aujourd'hui (pastille de « Aujourd'hui »). Arrive après coup : le menu s'affiche sans l'attendre. */
+  todo?: Promise<number>;
   /** Chrono de pointage en cours, affiché sous « Projets ». */
   timer?: { started_at: string; project_id: string; project: string; slug: string } | null;
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [todo, setTodo] = useState(0);
+  useEffect(() => {
+    let live = true;
+    todoPromise?.then((n) => live && setTodo(n)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [todoPromise]);
   const current = businesses.find((b) => pathname === `/b/${b.slug}` || pathname.startsWith(`/b/${b.slug}/`));
 
   const nav = (
