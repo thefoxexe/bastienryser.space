@@ -583,7 +583,7 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<FormState>({});
-  const [found, setFound] = useState<{ semesters: NotionChoice[]; parents: NotionChoice[] } | null>(null);
+  const [found, setFound] = useState<{ semesters: NotionChoice[]; parents: NotionChoice[]; workspace: string | null } | null>(null);
   const [choice, setChoice] = useState("");
   const [parent, setParent] = useState("");
   const [title, setTitle] = useState("");
@@ -595,7 +595,7 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
       setMsg({});
       const res = await listSemesters();
       if (res.error) return setMsg({ error: res.error });
-      const f = { semesters: res.semesters ?? [], parents: res.parents ?? [] };
+      const f = { semesters: res.semesters ?? [], parents: res.parents ?? [], workspace: res.workspace ?? null };
       setFound(f);
       setChoice(f.semesters[0]?.id ?? (f.parents.length ? "__new" : ""));
       setParent(f.parents[0]?.id ?? "");
@@ -640,9 +640,19 @@ export function ScheduleNotionSync({ current, connected, courses, linkedCourses 
           {pending ? <Loader2 className="animate-spin" /> : <Search />} Chercher mon semestre dans Notion
         </Button>
       ) : nothing ? (
-        <p className="text-[13px] text-muted">
-          Je ne vois aucune page de ton Notion. Dans Notion, sur ta page du haut (ex. GC3) : « … » → Connexions → ajoute l&apos;intégration, puis cherche à nouveau.
-        </p>
+        <div className="flex flex-col gap-2 rounded-[14px] bg-fill p-3 text-[13px] text-muted">
+          <p>
+            L&apos;intégration est connectée à l&apos;espace <span className="font-medium text-text">« {found.workspace ?? "inconnu"} »</span>, mais aucune page ne lui est partagée.
+          </p>
+          <ol className="flex list-decimal flex-col gap-1 pl-5">
+            <li>Si ce n&apos;est pas l&apos;espace où se trouve HEPIA GC3 : recrée l&apos;intégration dans le bon espace et recolle le jeton (Réglages).</li>
+            <li>Sinon, ouvre HEPIA GC3 dans Notion, menu « … » en haut à droite → Connexions → cherche ton intégration → Confirmer.</li>
+            <li>Attends une minute (Notion met un peu de temps à indexer), puis cherche à nouveau.</li>
+          </ol>
+          <Button type="button" variant="secondary" size="sm" className="w-fit" disabled={pending} onClick={load}>
+            {pending ? <Loader2 className="animate-spin" /> : <Search />} Chercher à nouveau
+          </Button>
+        </div>
       ) : (
         <div className="flex flex-col gap-2">
           {found.semesters.length ? (

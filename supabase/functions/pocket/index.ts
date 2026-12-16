@@ -591,7 +591,7 @@ Deno.serve(async (req) => {
         // et les pages du haut où en créer une si elle n'existe pas encore.
         const token = await readToken(db, (await settings(db)).notion_key_ref);
         if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
-        const [all, sem] = await Promise.all([searchPages(token, "", 100), searchPages(token, "semestre", 50)]);
+        const [all, sem, me] = await Promise.all([searchPages(token, "", 100), searchPages(token, "semestre", 50), notionTest(token).catch(() => null)]);
         const bare = (id: string | null) => (id ?? "").replace(/-/g, "");
         const titles = new Map([...all, ...sem].map((p) => [bare(p.id), p.title]));
         const path = (p: { parent: string | null; title: string }) => {
@@ -612,7 +612,7 @@ Deno.serve(async (req) => {
         const parents = roots
           .sort((a, b) => Number(withSem.has(bare(b.id))) - Number(withSem.has(bare(a.id))))
           .map((p) => ({ id: p.id, title: p.title, url: p.url }));
-        return json({ ok: true, semesters, parents });
+        return json({ ok: true, semesters, parents, workspace: me?.workspace ?? null, seen: all.length });
       }
       case "schedule_sync": {
         const s = await settings(db);

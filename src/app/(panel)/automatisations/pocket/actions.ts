@@ -201,11 +201,11 @@ export async function syncCourseFolders(): Promise<FormState> {
 export type NotionChoice = { id: string; title: string; url: string };
 
 /** Les pages « Semestre » de ton Notion (ex. « GC3 / Semestre 5 ») et les pages où en créer une. */
-export async function listSemesters(): Promise<{ semesters?: NotionChoice[]; parents?: NotionChoice[]; error?: string }> {
+export async function listSemesters(): Promise<{ semesters?: NotionChoice[]; parents?: NotionChoice[]; workspace?: string | null; error?: string }> {
   await requireAdmin();
   const res = await callEdgeFunction<EdgeResult & { semesters?: NotionChoice[]; parents?: NotionChoice[] }>("pocket", { action: "notion_semesters" }, 25_000);
   if (!res?.ok) return { error: edgeError(res, "Notion ne répond pas.") };
-  return { semesters: res.semesters ?? [], parents: res.parents ?? [] };
+  return { semesters: res.semesters ?? [], parents: res.parents ?? [], workspace: res.workspace ?? null };
 }
 
 const idRe = /^[0-9a-f-]{32,36}$/i;
