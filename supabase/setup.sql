@@ -2207,6 +2207,14 @@ alter table public.courses add column if not exists notion_by_app boolean not nu
 alter table public.pocket_settings add column if not exists notion_courses_by_app boolean not null default false;
 
 -- ===========================================================================
+-- 20261025004700_pocket_branches_summary.sql
+-- ===========================================================================
+-- Pocket : la sous-page « Branches » du semestre (où vont les pages de cours) et la page « Résumé du cours »
+-- de chaque cours, réécrite après chaque séance enregistrée.
+alter table public.pocket_settings add column if not exists notion_branches_page_id text;
+alter table public.courses add column if not exists notion_summary_page_id text;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2260,7 +2268,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025004300', 'standalone_tasks'),
   ('20261025004400', 'pocket'),
   ('20261025004500', 'pocket_courses_parent'),
-  ('20261025004600', 'pocket_notion_by_app')
+  ('20261025004600', 'pocket_notion_by_app'),
+  ('20261025004700', 'pocket_branches_summary')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

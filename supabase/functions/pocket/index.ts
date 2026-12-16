@@ -6,9 +6,9 @@
 // Les clés Pocket, Notion et Mistral ne quittent jamais cette fonction.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
-import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage } from "../_shared/notion.ts";
+import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle, trashPage, childPages, appendBlocks, clearPage } from "../_shared/notion.ts";
 import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
-import { classify, type Context, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, writeSheet } from "../_shared/pocket-ai.ts";
+import { classify, type Context, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, writeCourseSummary, writeSheet } from "../_shared/pocket-ai.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, heartbeat, isAdminRequest, isCronRequest, json, readToken, storeToken } from "../_shared/supabase.ts";
 
@@ -25,6 +25,7 @@ type Settings = {
   notion_inbox_page_id: string | null;
   notion_courses_page_id: string | null;
   notion_courses_by_app: boolean;
+  notion_branches_page_id: string | null;
   webhook_token: string;
   last_polled_at: string | null;
 };
@@ -280,6 +281,12 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
     notion = { id: page.id, url: page.url };
   }
 
+  // 4 bis. Le résumé total du cours, réécrit avec cette nouvelle séance (sans bloquer la fiche s'il échoue).
+  if (token && notion && kind === "cours" && courseId) {
+    await db.from("pocket_recordings").update({ result: sheet, status: "done" }).eq("id", row.id);
+    await updateCourseSummary(db, ai, token, courseId).catch((e) => console.error("résumé du cours", e));
+  }
+
   // 5. Tâches d'une réunion ou d'une idée : dans le business concerné.
   let tasks = 0;
   if (businessId && (kind === "reunion" || kind === "idee") && sheet.tasks.length) {
@@ -357,25 +364,37 @@ async function processQueue(db: SupabaseClient, only?: string) {
  */
 const DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 
-/** Le contenu d'une page de cours neuve : l'horaire en tête, puis les fiches, ajoutées en sous-pages à la suite. */
-function courseBlocks(slots: { weekday: number; starts: string; ends: string; location: string | null }[]) {
+/** L'encadré d'horaire en tête d'une page de cours. */
+function scheduleCallout(slots: { weekday: number; starts: string; ends: string; location: string | null }[]) {
   const lines = slots
     .sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts))
-    .map((x) => `**${DAYS[x.weekday - 1]}** · ${x.starts.slice(0, 5)} – ${x.ends.slice(0, 5)}${x.location ? ` · ${x.location}` : ""}`);
-  return [
-    { object: "block", type: "callout", callout: { rich_text: [{ type: "text", text: { content: lines.length ? lines.map((l) => l.replace(/\*\*/g, "")).join("\n") : "Pas encore de créneau." } }], icon: { type: "emoji", emoji: "🗓️" }, color: "gray_background" } },
-    divider(),
-    h2("Fiches de cours"),
-    para("Chaque cours enregistré avec le Pocket s'ajoute ici, du plus ancien au plus récent : résumé, notions, définitions, schéma, questions de révision et retranscription."),
-  ];
+    .map((x) => `${DAYS[x.weekday - 1]} · ${x.starts.slice(0, 5)} – ${x.ends.slice(0, 5)}${x.location ? ` · ${x.location}` : ""}`);
+  return {
+    object: "block",
+    type: "callout",
+    callout: { rich_text: [{ type: "text", text: { content: lines.length ? lines.join("\n") : "Pas encore de créneau." } }], icon: { type: "emoji", emoji: "🗓️" }, color: "gray_background" },
+  };
+}
+
+const SUMMARY_TITLE = "Résumé du cours";
+
+/**
+ * Où vont les pages de cours dans un semestre : sa sous-page « Branches » (ou « Cours », « Matières ») si elle existe,
+ * sinon le semestre lui-même. Ainsi « Semestre 5 » garde sa structure (Branches, Notes récentes…).
+ */
+async function branchesOf(token: string, semesterId: string) {
+  const kids = await childPages(token, semesterId);
+  const pick = kids.find((k) => /branche/i.test(k.title)) ?? kids.find((k) => /^(cours|mati[eè]res?)\b/i.test(k.title.trim()));
+  return pick?.id ?? null;
 }
 
 /**
- * Une page Notion détaillée pour chaque cours qui n'en a pas, dans la page des cours (ex. « Semestre 5 »).
- * Une sous-page du même nom qui existe déjà est reprise telle quelle : rien n'est créé en double.
+ * Une page Notion pour chaque cours qui n'en a pas, dans les branches du semestre. Une page : l'horaire en encadré,
+ * la sous-page « Résumé du cours » (réécrite après chaque séance), puis l'historique des enregistrements, par date.
+ * Une page du même nom qui existe déjà est reprise telle quelle : rien n'est créé en double.
  */
 async function courseFolders(db: SupabaseClient, s: Settings) {
-  const parent = s.notion_courses_page_id;
+  const parent = s.notion_branches_page_id ?? s.notion_courses_page_id;
   const token = await readToken(db, s.notion_key_ref);
   if (!parent || !token) return { created: 0, linked: 0, skipped: true };
   const [{ data }, { data: slots }] = await Promise.all([
@@ -389,12 +408,49 @@ async function courseFolders(db: SupabaseClient, s: Settings) {
   for (const c of (data ?? []) as { id: string; name: string }[]) {
     const existing = (await searchPages(token, c.name, 20)).find((p) => bare(p.parent) === bare(parent) && norm(p.title) === norm(c.name));
     const mine = ((slots ?? []) as { course_id: string; weekday: number; starts: string; ends: string; location: string | null }[]).filter((x) => x.course_id === c.id);
-    const page = existing ?? (await createPage(token, parent, c.name, courseBlocks(mine)));
-    await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url, notion_by_app: !existing }).eq("id", c.id);
-    if (existing) linked++;
-    else created++;
+    let summaryId: string | null = null;
+    let page;
+    if (existing) {
+      page = existing;
+      summaryId = (await childPages(token, page.id)).find((k) => norm(k.title) === norm(SUMMARY_TITLE))?.id ?? (await createPage(token, page.id, SUMMARY_TITLE, [para("Se remplit après la première séance enregistrée.")])).id;
+      linked++;
+    } else {
+      page = await createPage(token, parent, c.name, [scheduleCallout(mine)]);
+      summaryId = (await createPage(token, page.id, SUMMARY_TITLE, [para("Se remplit après la première séance enregistrée.")])).id;
+      await appendBlocks(token, page.id, [h2("Enregistrements")]);
+      created++;
+    }
+    await db.from("courses").update({ notion_page_id: page.id, notion_url: page.url, notion_by_app: !existing, notion_summary_page_id: summaryId }).eq("id", c.id);
   }
   return { created, linked, skipped: false };
+}
+
+/** Réécrit « Résumé du cours » à partir de toutes les fiches de ce cours. */
+async function updateCourseSummary(db: SupabaseClient, ai: Provider, token: string, courseId: string) {
+  const { data: course } = await db.from("courses").select("name, notion_summary_page_id").eq("id", courseId).maybeSingle();
+  if (!course?.notion_summary_page_id) return;
+  const { data: rows } = await db
+    .from("pocket_recordings")
+    .select("title, recorded_at, created_at, result")
+    .eq("course_id", courseId)
+    .eq("status", "done")
+    .not("result", "is", null)
+    .order("recorded_at", { ascending: true });
+  const day = (iso: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long" }).format(new Date(iso));
+  const sessions = ((rows ?? []) as { title: string | null; recorded_at: string | null; created_at: string; result: Sheet }[]).map((r) => ({
+    date: day(r.recorded_at ?? r.created_at),
+    sheet: r.result,
+  }));
+  if (!sessions.length) return;
+  const sum = await writeCourseSummary(ai, course.name as string, sessions);
+  const blocks: Record<string, unknown>[] = [callout(sum.summary)];
+  for (const x of sum.sections) blocks.push(h2(x.heading), ...x.points.map(bullet));
+  if (sum.terms.length) blocks.push(h2("Définitions"), ...sum.terms.map((t) => bullet(`**${t.term}** : ${t.definition}`)));
+  if (sum.diagram.trim()) blocks.push(h2("Schéma"), code(sum.diagram.trim()));
+  if (sum.questions.length) blocks.push(h2("Questions d'examen probables"), ...sum.questions.map((q) => todo(q)));
+  blocks.push(divider(), para(`Mis à jour après ${sessions.length} séance${sessions.length > 1 ? "s" : ""} · dernière : ${sessions[sessions.length - 1].date}`));
+  await clearPage(token, course.notion_summary_page_id as string);
+  await appendBlocks(token, course.notion_summary_page_id as string, blocks);
 }
 
 /**
@@ -416,8 +472,10 @@ async function notionSetup(db: SupabaseClient, s: Settings) {
       .filter((x) => Number.isFinite(x.n) && x.n % 2 === (odd ? 1 : 0))
       .sort((a, b) => b.n - a.n)[0];
     if (pick) {
-      await db.from("pocket_settings").update({ notion_courses_page_id: pick.p.id, notion_courses_url: pick.p.url }).eq("id", true);
+      const branches = await branchesOf(token, pick.p.id);
+      await db.from("pocket_settings").update({ notion_courses_page_id: pick.p.id, notion_courses_url: pick.p.url, notion_branches_page_id: branches }).eq("id", true);
       s.notion_courses_page_id = pick.p.id;
+      s.notion_branches_page_id = branches;
       courses = pick.p.title;
     }
   }
@@ -653,6 +711,14 @@ Deno.serve(async (req) => {
           await db.from("pocket_settings").update({ notion_courses_page_id: next.id, notion_courses_url: next.url, notion_courses_by_app: next.byApp }).eq("id", true);
           s.notion_courses_page_id = next.id;
           s.notion_courses_by_app = next.byApp;
+        }
+        // À chaque synchro : relire la structure du semestre (une page « Branches » a pu être ajoutée).
+        if (s.notion_courses_page_id) {
+          const branches = await branchesOf(token, s.notion_courses_page_id);
+          if (branches !== s.notion_branches_page_id) {
+            await db.from("pocket_settings").update({ notion_branches_page_id: branches }).eq("id", true);
+            s.notion_branches_page_id = branches;
+          }
         }
         if (!s.notion_courses_page_id) return json({ ok: false, error: "Choisis d'abord ta page de semestre." });
         return json({ ok: true, moved, ...(await courseFolders(db, s)) });

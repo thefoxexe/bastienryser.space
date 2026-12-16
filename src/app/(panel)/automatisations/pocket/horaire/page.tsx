@@ -26,7 +26,7 @@ export default async function SchedulePage() {
   return (
     <div className="flex flex-col gap-6">
       <Card>
-        <CardHeader title="Dans Notion" description="Chaque cours de ton horaire a sa page dans ton semestre : son horaire, sa salle, puis ses fiches de cours en sous-pages." />
+        <CardHeader title="Dans Notion" description="Chaque cours a sa page dans ton semestre (dans « Branches » s'il y en a une) : son horaire, un « Résumé du cours » réécrit après chaque séance, puis l'historique des enregistrements par date." />
         <div className="p-5 pt-4 sm:p-6 sm:pt-4">
           <ScheduleNotionSync
             connected={settings.notion}

@@ -178,6 +178,36 @@ const sheetSchema = {
   },
 };
 
+/**
+ * Le résumé total d'un cours, réécrit après chaque nouvelle séance à partir de toutes les fiches :
+ * ce qu'il faut savoir pour l'examen, notion par notion, sans répéter les séances une à une.
+ */
+export function writeCourseSummary(p: Provider, course: string, sessions: { date: string; sheet: Sheet }[]) {
+  const system = [
+    "Tu tiens à jour le résumé complet d'un cours de Bastien, étudiant ingénieur en génie civil (HEPIA, Genève), en français.",
+    "Tu reçois toutes les fiches de séance du cours. Fusionne-les en un seul résumé de révision : regroupe par notion (pas par séance),",
+    "garde les formules, les ordres de grandeur et les définitions exactes, supprime les répétitions. Phrases courtes, **gras** sur l'essentiel.",
+    "N'invente rien. « summary » : l'essentiel du cours en 4 à 6 phrases. « questions » : les questions d'examen probables.",
+    "« decisions » et « tasks » restent vides.",
+  ].join("\n");
+  const user = [
+    `Cours : ${course}`,
+    ...sessions.map(({ date, sheet }) =>
+      [
+        `--- Séance du ${date} : ${sheet.title}`,
+        sheet.summary,
+        ...sheet.sections.map((x) => `${x.heading}\n${x.points.map((pt) => `- ${pt}`).join("\n")}`),
+        sheet.terms.length ? `Définitions :\n${sheet.terms.map((t) => `- ${t.term} : ${t.definition}`).join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  ]
+    .join("\n\n")
+    .slice(0, 300_000);
+  return askJson<Sheet>(p, system, user, sheetSchema, 16000);
+}
+
 export function writeSheet(p: Provider, recipe: string, rec: { title: string; where: string; recordedAt: string | null; transcript: string; pocketSummary: string | null }) {
   const system = [
     "Tu écris des fiches en français (Suisse romande), claires, bien structurées, agréables à relire dans Notion.",

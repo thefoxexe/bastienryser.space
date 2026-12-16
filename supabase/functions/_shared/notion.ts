@@ -111,6 +111,37 @@ export function longText(text: string): Obj[] {
   return out;
 }
 
+/** Les sous-pages directes d'une page (ex. « Branches », « Notes récentes » dans « Semestre 5 »). */
+export async function childPages(token: string, id: string): Promise<{ id: string; title: string }[]> {
+  const out: { id: string; title: string }[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 5; i++) {
+    const data = await notion<{ results: Obj[]; has_more?: boolean; next_cursor?: string }>(token, "GET", `/blocks/${id}/children?page_size=100${cursor ? `&start_cursor=${cursor}` : ""}`);
+    for (const b of data.results ?? []) {
+      if (b.type === "child_page") out.push({ id: String(b.id), title: String((b.child_page as Obj)?.title ?? "") });
+    }
+    if (!data.has_more || !data.next_cursor) break;
+    cursor = data.next_cursor;
+  }
+  return out;
+}
+
+/** Ajoute des blocs à la fin d'une page, par paquets de 100. */
+export async function appendBlocks(token: string, id: string, children: Obj[]) {
+  for (let i = 0; i < children.length; i += 100) await notion(token, "PATCH", `/blocks/${id}/children`, { children: children.slice(i, i + 100) });
+}
+
+/** Vide une page de ses blocs (pour réécrire un résumé qui évolue). Les sous-pages restent. */
+export async function clearPage(token: string, id: string) {
+  for (let round = 0; round < 10; round++) {
+    const data = await notion<{ results: Obj[]; has_more?: boolean }>(token, "GET", `/blocks/${id}/children?page_size=100`);
+    const blocks = (data.results ?? []).filter((b) => b.type !== "child_page" && b.type !== "child_database");
+    if (!blocks.length) return;
+    for (const b of blocks) await notion(token, "DELETE", `/blocks/${String(b.id)}`);
+    if (!data.has_more) return;
+  }
+}
+
 /** Met une page à la corbeille de Notion (récupérable 30 jours). Déjà absente : rien à faire. */
 export async function trashPage(token: string, id: string) {
   try {
