@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useOptimistic, useState, useTransition } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { approveProspect } from "@/app/(panel)/b/[slug]/prospection/actions";
+import { approveProspect } from "@/app/(panel)/automatisations/[slug]/prospection/actions";
 import { Button } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { ReviewItem } from "@/lib/today";
@@ -49,7 +49,7 @@ export function QuickReview({ items }: { items: ReviewItem[] }) {
                 <p className="text-[12px] text-muted">{[p.detail, p.score !== null ? `score ${p.score}` : null].filter(Boolean).join(" · ")}</p>
                 <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed">{first.body}</p>
                 {p.messages.length > 1 ? <p className="mt-3 text-[12px] text-muted">+ {p.messages.length - 1} relance{p.messages.length > 2 ? "s" : ""} prête{p.messages.length > 2 ? "s" : ""}</p> : null}
-                <Link href={`/b/${p.business.slug}/prospection`} className="mt-3 inline-block text-[13px] font-medium underline underline-offset-2">
+                <Link href={`/automatisations/${p.business.slug}/prospection`} className="mt-3 inline-block text-[13px] font-medium underline underline-offset-2">
                   Retoucher avant de valider
                 </Link>
               </div>

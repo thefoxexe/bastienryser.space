@@ -8,10 +8,10 @@ import { ReviewCard, RunButton } from "./client";
 export const metadata: Metadata = { title: "Prospection · À valider" };
 
 /** Prospection : la file des séquences à relire et valider, rien d'autre. */
-export default async function ProspectionPage({ params }: PageProps<"/b/[slug]/prospection">) {
+export default async function ProspectionPage({ params }: PageProps<"/automatisations/[slug]/prospection">) {
   const { slug } = await params;
   const business = await getBusiness(slug);
-  const base = `/b/${business.slug}/prospection`;
+  const base = `/automatisations/${business.slug}/prospection`;
   const [settings, queue] = await Promise.all([prospectSettings(business.id), reviewQueue(business.id)]);
   const missing = [
     !settings.places_connected ? "la clé Google Maps" : null,

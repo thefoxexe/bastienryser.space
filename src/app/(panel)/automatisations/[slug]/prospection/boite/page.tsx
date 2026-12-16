@@ -18,12 +18,12 @@ const LABEL: Record<string, { text: string; tone: "success" | "neutral" | "warni
   other: { text: "Réponse", tone: "neutral" },
 };
 
-export default async function InboxPage({ params, searchParams }: PageProps<"/b/[slug]/prospection/boite">) {
+export default async function InboxPage({ params, searchParams }: PageProps<"/automatisations/[slug]/prospection/boite">) {
   const { slug } = await params;
   const filter = (await searchParams).vue === "reponses" ? "replies" : "all";
   const business = await getBusiness(slug);
   const threads = await inbox(business.id, filter);
-  const base = `/b/${business.slug}/prospection`;
+  const base = `/automatisations/${business.slug}/prospection`;
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3 p-5 pb-3 sm:p-6 sm:pb-3">

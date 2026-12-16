@@ -12,8 +12,9 @@ import { createClient } from "@/lib/supabase/server";
 import { MailForm, PlacesForm, SettingsForm } from "../prospection/client";
 import { AgentName, AgentSwitch, FiduciaryForm, KnowledgeForm, ScheduleForm, ThinkSwitch } from "./client";
 import { describeSchedule } from "@/lib/schedule";
+import { OfficeSection } from "@/components/office/office-section";
 
-export const metadata: Metadata = { title: "Équipe" };
+export const metadata: Metadata = { title: "Office" };
 
 const STATUS: Record<Agent["status"], { label: string; dot: string }> = {
   working: { label: "Au travail", dot: "bg-[var(--green)]" },
@@ -37,7 +38,8 @@ async function edgeSecrets(): Promise<Record<string, boolean> | null> {
   }
 }
 
-export default async function TeamPage({ params }: PageProps<"/b/[slug]/equipe">) {
+/** L'office : le bureau 3D de l'équipe d'agents, puis chaque agent avec ses réglages et son journal. */
+export default async function OfficePage({ params }: PageProps<"/automatisations/[slug]/office">) {
   const { slug } = await params;
   const [businesses, biz] = await Promise.all([listBusinesses(), getBusiness(slug)]);
   const supabase = await createClient();
@@ -55,7 +57,7 @@ export default async function TeamPage({ params }: PageProps<"/b/[slug]/equipe">
   const { data: thinkRows } = await supabase.from("agents").select("id, think");
   const thinks = new Map((thinkRows ?? []).map((r) => [r.id as string, !!r.think]));
   const knowledge = settings ? ((await supabase.from("prospect_settings").select("knowledge").eq("business_id", settings.business_id).maybeSingle()).data?.knowledge ?? "") : "";
-  const base = biz ? `/b/${biz.slug}/prospection` : null;
+  const base = biz ? `/automatisations/${biz.slug}/prospection` : null;
 
   const needs: Record<AgentId, { label: string; ok: boolean | null; hint?: string }[]> = {
     chercheur: [
@@ -85,9 +87,13 @@ export default async function TeamPage({ params }: PageProps<"/b/[slug]/equipe">
 
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 px-4 pb-16 pt-6 sm:px-10 sm:pt-8">
-      <p className="max-w-2xl text-[13px] text-muted">
-        Chaque agent travaille tout seul. Ici tu les allumes ou les éteins, tu vois ce qui leur manque, tu règles leur travail et tu lis leur journal.
-      </p>
+      {biz ? <OfficeSection business={biz} /> : null}
+      <div id="equipe" className="mt-4 scroll-mt-6">
+        <h2 className="text-[20px] font-semibold tracking-[-0.02em]">L&apos;équipe</h2>
+        <p className="mt-1 max-w-2xl text-[13px] text-muted">
+          Chaque agent travaille tout seul. Ici tu les allumes ou les éteins, tu vois ce qui leur manque, tu règles leur travail et tu lis leur journal.
+        </p>
+      </div>
         {office.agents.map((a) => {
           const st = STATUS[a.status];
           const agentLogs = logs.get(a.id) ?? [];
@@ -197,7 +203,7 @@ export default async function TeamPage({ params }: PageProps<"/b/[slug]/equipe">
         })}
         {base ? (
           <p className="text-[12px] text-muted">
-            Le détail des entreprises, la boîte mail et la liste à appeler sont dans{" "}
+            Le détail des entreprises et la boîte mail sont dans{" "}
             <Link href={base} className="underline underline-offset-2">
               Prospection
             </Link>

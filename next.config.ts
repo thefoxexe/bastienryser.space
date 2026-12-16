@@ -29,6 +29,13 @@ const nextConfig: NextConfig = {
     return [
       { source: "/chantiers", destination: "/projets", permanent: true },
       { source: "/b/:slug/chantiers/:path*", destination: "/b/:slug/projets/:path*", permanent: true },
+      // Le travail des agents a quitté les business pour Automatisations (liens des notifications, favoris).
+      { source: "/b/:slug/prospection/a-appeler", destination: "/automatisations/:slug/prospection/suivi", permanent: false },
+      { source: "/b/:slug/prospection", destination: "/automatisations/:slug/prospection", permanent: false },
+      { source: "/b/:slug/prospection/:path*", destination: "/automatisations/:slug/prospection/:path*", permanent: false },
+      { source: "/b/:slug/equipe", destination: "/automatisations/:slug/office", permanent: false },
+      { source: "/b/:slug/bureau", destination: "/automatisations/:slug/office", permanent: false },
+      { source: "/b/:slug/argent", destination: "/b/:slug", permanent: false },
     ];
   },
   async headers() {

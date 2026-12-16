@@ -316,7 +316,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
               {teamLine(state.agents, "Calme pour le moment")} · en direct · clique sur un ordinateur pour voir son travail
             </p>
           </div>
-          <Link href="/equipe" className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
+          <Link href="#equipe" className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-1.5 text-[12px] font-medium hover:bg-fill-strong">
             <Settings2 className="size-3.5" /> Gérer l&apos;équipe
           </Link>
         </div>
@@ -473,7 +473,7 @@ export function Office3D({ initial, money, boards, brand }: { initial: OfficeSta
               <Link href={pickedAgent.href} className="inline-flex items-center gap-1 text-[12px] font-medium hover:underline">
                 Voir son travail <ArrowUpRight className="size-3" />
               </Link>
-              <Link href="/equipe" className="text-[12px] text-muted hover:text-text">
+              <Link href="#equipe" className="text-[12px] text-muted hover:text-text">
                 Réglages
               </Link>
             </div>

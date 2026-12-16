@@ -32,11 +32,11 @@ const TONE: Partial<Record<ProspectStatus, "success" | "warning" | "danger" | "i
 };
 
 /** Prospection en cours : rythme d'envoi, chiffres et toutes les entreprises (la file à valider a son propre onglet). */
-export default async function ProspectionFollowPage({ params, searchParams }: PageProps<"/b/[slug]/prospection/suivi">) {
+export default async function ProspectionFollowPage({ params, searchParams }: PageProps<"/automatisations/[slug]/prospection/suivi">) {
   const { slug } = await params;
   const query = await searchParams;
   const business = await getBusiness(slug);
-  const base = `/b/${business.slug}/prospection`;
+  const base = `/automatisations/${business.slug}/prospection`;
   const filter = FILTERS.find((f) => f.value === query.filtre) ?? (query.segment === "fiduciaire" ? FILTERS[1] : FILTERS[0]);
   const [settings, stats, prospects] = await Promise.all([
     prospectSettings(business.id),

@@ -14,7 +14,7 @@ export async function setAgentEnabled(input: { id: string; enabled: boolean }) {
   const supabase = await createClient();
   const { error } = await supabase.from("agents").upsert({ id: input.id, enabled: input.enabled, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   revalidatePath("/");
   return {};
 }
@@ -33,7 +33,7 @@ export async function saveKnowledge(_prev: KnowledgeState, formData: FormData): 
     .from("prospect_settings")
     .upsert({ business_id: parsed.data.businessId, knowledge: parsed.data.knowledge.trim(), updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   return { ok: true };
 }
 
@@ -46,7 +46,7 @@ export async function renameAgent(input: { id: string; name: string }) {
   const supabase = await createClient();
   const { error } = await supabase.from("agents").upsert({ id: input.id, name, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   revalidatePath("/", "layout");
   return {};
 }
@@ -74,7 +74,7 @@ export async function setAgentSchedule(raw: z.infer<typeof scheduleSchema>) {
     .from("agents")
     .upsert({ id, schedule: { always, days: [...new Set(days)].sort(), start, end, pause }, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   revalidatePath("/", "layout");
   return {};
 }
@@ -86,7 +86,7 @@ export async function setAgentThink(input: { id: string; think: boolean }) {
   const supabase = await createClient();
   const { error } = await supabase.from("agents").upsert({ id: input.id, think: !!input.think, updated_at: new Date().toISOString() });
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   return {};
 }
 
@@ -122,6 +122,6 @@ export async function saveFiduciary(_prev: KnowledgeState, formData: FormData): 
     })
     .eq("business_id", parsed.data.businessId);
   if (error) return { error: "Enregistrement impossible." };
-  revalidatePath("/b/[slug]/equipe", "page");
+  revalidatePath("/automatisations/[slug]/office", "page");
   return { ok: true };
 }

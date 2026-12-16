@@ -166,7 +166,7 @@ export async function officeState(prospectSlug: string | null): Promise<OfficeSt
   const dailyLimit = settings.reduce((a, x) => a + Number(x.daily_limit ?? 15), 0) || 15;
   const stockFull = pendingRead + qualified >= dailyLimit * 5;
   const readyFull = qualified >= dailyLimit * 3;
-  const href = prospectSlug ? `/b/${prospectSlug}/prospection` : "/equipe";
+  const href = prospectSlug ? `/automatisations/${prospectSlug}/prospection` : "/equipe";
   const office = officeHoursNow();
   const fmtNext = (iso: string | null) =>
     iso ? new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", weekday: new Date(iso).getTime() - Date.now() > 20 * 3600_000 ? "short" : undefined, hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : null;

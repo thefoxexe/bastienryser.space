@@ -7,7 +7,7 @@ import { MailForm, PlacesForm, SettingsForm } from "../client";
 
 export const metadata: Metadata = { title: "Réglages de prospection" };
 
-export default async function ProspectSettingsPage({ params }: PageProps<"/b/[slug]/prospection/reglages">) {
+export default async function ProspectSettingsPage({ params }: PageProps<"/automatisations/[slug]/prospection/reglages">) {
   const { slug } = await params;
   const business = await getBusiness(slug);
   const settings = await prospectSettings(business.id);

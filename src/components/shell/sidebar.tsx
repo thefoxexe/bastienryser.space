@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings } from "lucide-react";
+import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings, Workflow } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
 import { cn } from "@/components/ui/cn";
@@ -49,6 +49,7 @@ export function Sidebar({
       live = false;
     };
   }, [todoPromise]);
+  const auto = pathname.startsWith("/automatisations");
   const current = businesses.find((b) => pathname === `/b/${b.slug}` || pathname.startsWith(`/b/${b.slug}/`));
 
   const nav = (
@@ -107,6 +108,13 @@ export function Sidebar({
           })}
           {businesses.length === 0 ? <li className="px-3 py-1.5 text-[13px] text-faint">Aucun business</li> : null}
         </ul>
+
+        <div className="mb-1 mt-7 px-3">
+          <span className="text-[12px] font-medium text-faint">Travail</span>
+        </div>
+        <NavLink href="/automatisations" active={pathname.startsWith("/automatisations")} icon={<Workflow />}>
+          Automatisations
+        </NavLink>
       </nav>
 
       <div className="flex flex-col gap-3 p-3">
@@ -149,10 +157,10 @@ export function Sidebar({
             <BusinessMark name={current.name} color={current.color} logoUrl={current.logo_url} size="sm" />
           ) : (
             <span className="grid size-[22px] place-items-center rounded-[6px] bg-ink text-ink-text">
-              <CalendarCheck2 className="size-3.5" />
+              {auto ? <Workflow className="size-3.5" /> : <CalendarCheck2 className="size-3.5" />}
             </span>
           )}
-          <span className="truncate">{current ? current.name : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
+          <span className="truncate">{current ? current.name : auto ? "Automatisations" : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
           <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open ? "rotate-180" : "")} />
           {!open && todo > 0 && current ? <span className="size-2 shrink-0 rounded-full bg-text" aria-label={`${todo} à faire aujourd'hui`} /> : null}
         </button>

@@ -20,12 +20,12 @@ const LABEL: Record<string, string> = {
 };
 const MSG_STATUS: Record<string, string> = { draft: "Brouillon", approved: "Programmé", sent: "Envoyé", failed: "Échec", cancelled: "Annulé", received: "Reçu" };
 
-export default async function ProspectPage({ params }: PageProps<"/b/[slug]/prospection/[id]">) {
+export default async function ProspectPage({ params }: PageProps<"/automatisations/[slug]/prospection/[id]">) {
   const { slug, id } = await params;
   const business = await getBusiness(slug);
   const p = await getProspect(id);
   if (!p || p.business_id !== business.id) notFound();
-  const base = `/b/${business.slug}/prospection`;
+  const base = `/automatisations/${business.slug}/prospection`;
   const lastIn = [...p.messages].reverse().find((m) => m.direction === "in");
   const suggestion = lastIn?.error?.startsWith("Suggestion : ") ? lastIn.error.slice("Suggestion : ".length) : "";
 

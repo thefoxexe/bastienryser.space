@@ -61,7 +61,7 @@ export default async function TodayPage() {
           <ul className="divide-y divide-border">
             {replies.map((r) => (
               <li key={r.id}>
-                <Link href={`/b/${r.business.slug}/prospection/${r.id}`} className="flex items-start gap-3 px-5 py-3 transition hover:bg-fill sm:px-6">
+                <Link href={`/automatisations/${r.business.slug}/prospection/${r.id}`} className="flex items-start gap-3 px-5 py-3 transition hover:bg-fill sm:px-6">
                   <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-fill">
                     <MessageSquareReply className="size-3.5" />
                   </span>
@@ -89,7 +89,7 @@ export default async function TodayPage() {
           count={reviewTotal}
           action={
             reviewBiz && reviewTotal > reviews.length ? (
-              <Link href={`/b/${reviewBiz.slug}/prospection`} className="flex items-center gap-0.5 text-[13px] text-muted hover:text-text">
+              <Link href={`/automatisations/${reviewBiz.slug}/prospection`} className="flex items-center gap-0.5 text-[13px] text-muted hover:text-text">
                 Tout voir <ChevronRight className="size-4" />
               </Link>
             ) : null

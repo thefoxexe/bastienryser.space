@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 export type FormState = { ok?: boolean; error?: string; nonce?: number };
 type EdgeResult = { ok?: boolean; error?: string; code?: string; message?: string };
 
-const refresh = (slug: string) => revalidatePath(`/b/${slug}/prospection`, "layout");
+const refresh = (slug: string) => revalidatePath(`/automatisations/${slug}/prospection`, "layout");
 const uuid = z.string().uuid();
 
 function edgeError(res: EdgeResult | null, fallback: string) {

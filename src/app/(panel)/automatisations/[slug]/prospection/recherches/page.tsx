@@ -6,7 +6,7 @@ import { AddSearchForm, DefaultSearches, RunButton, SearchRow } from "../client"
 
 export const metadata: Metadata = { title: "Recherches" };
 
-export default async function SearchesPage({ params }: PageProps<"/b/[slug]/prospection/recherches">) {
+export default async function SearchesPage({ params }: PageProps<"/automatisations/[slug]/prospection/recherches">) {
   const { slug } = await params;
   const business = await getBusiness(slug);
   const searches = await listSearches(business.id);
