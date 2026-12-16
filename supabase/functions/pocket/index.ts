@@ -307,7 +307,7 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
       notion_page_id: notion?.id ?? null,
       notion_url: notion?.url ?? null,
       tasks_created: tasks,
-      error: token && !target ? "Fiche écrite, mais aucune page Notion d'arrivée n'est choisie." : null,
+      error: token && !target ? "Pas encore de dossier Notion pour ça : relie la page du semestre (onglet Notion), puis « Refaire »." : null,
       processed_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
@@ -380,7 +380,7 @@ async function courseFolders(db: SupabaseClient, s: Settings) {
  */
 async function notionSetup(db: SupabaseClient, s: Settings) {
   const token = await readToken(db, s.notion_key_ref);
-  if (!token) return { skipped: true, courses: null as string | null, businesses: [] as string[], created: 0, linked: 0 };
+  if (!token) return { skipped: true, courses: null as string | null, businesses: [] as string[], created: 0, linked: 0, seen: 0, sample: [] as string[] };
   const pages = await searchPages(token, "", 100);
   const norm = (t: string) => t.trim().toLocaleLowerCase("fr");
   let courses: string | null = null;
@@ -406,7 +406,9 @@ async function notionSetup(db: SupabaseClient, s: Settings) {
     businesses.push(b.name);
   }
   const folders = await courseFolders(db, s);
-  return { skipped: false, courses, businesses, created: folders.created, linked: folders.linked };
+  // Pour comprendre ce que l'intégration voit quand rien n'est trouvé.
+  const sample = pages.filter((p) => !p.parent).map((p) => p.title).concat(pages.filter((p) => p.parent).map((p) => p.title)).slice(0, 12);
+  return { skipped: false, courses, businesses, created: folders.created, linked: folders.linked, seen: pages.length, sample, hasCoursesPage: !!s.notion_courses_page_id };
 }
 
 async function run(db: SupabaseClient, force = false) {

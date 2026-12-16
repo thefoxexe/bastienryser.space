@@ -93,7 +93,7 @@ export default async function PocketPage() {
           {rest.length ? (
             <ul className="flex flex-col divide-y divide-border">
               {rest.map((r) => {
-                const s = STATUS[r.status];
+                const s = r.status === "done" && !r.notion_url ? { label: "Gardé dans l'app", tone: "neutral" as const } : STATUS[r.status];
                 const where = r.course_id ? courseName.get(r.course_id) : r.business_id ? bizName.get(r.business_id) : null;
                 return (
                   <li key={r.id} className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:gap-4">

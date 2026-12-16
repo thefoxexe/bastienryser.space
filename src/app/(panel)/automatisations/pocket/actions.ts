@@ -8,7 +8,7 @@ import { AI_MODELS } from "@/lib/pocket-shared";
 import { createClient } from "@/lib/supabase/server";
 
 export type FormState = { ok?: boolean; error?: string; message?: string; nonce?: number };
-type Setup = { skipped?: boolean; courses?: string | null; businesses?: string[]; created?: number; linked?: number };
+type Setup = { skipped?: boolean; courses?: string | null; businesses?: string[]; created?: number; linked?: number; seen?: number; sample?: string[]; hasCoursesPage?: boolean };
 type EdgeResult = { ok?: boolean; error?: string; code?: string; message?: string; workspace?: string; setup?: Setup };
 
 /** Ce que l'analyse de Notion a relié, en une phrase. */
@@ -19,7 +19,13 @@ function setupMessage(st: Setup | undefined) {
   if (st.businesses?.length) parts.push(`dossiers reliés : ${st.businesses.join(", ")}`);
   if (st.created) parts.push(`${st.created} dossier${st.created > 1 ? "s" : ""} de cours créé${st.created > 1 ? "s" : ""}`);
   if (st.linked) parts.push(`${st.linked} dossier${st.linked > 1 ? "s" : ""} de cours existant${st.linked > 1 ? "s" : ""} repris`);
-  return parts.length ? `J'ai regardé ton Notion : ${parts.join(" ; ")}.` : "J'ai regardé ton Notion : rien de nouveau à relier.";
+  let msg = parts.length ? `J'ai regardé ton Notion : ${parts.join(" ; ")}.` : "J'ai regardé ton Notion : rien de nouveau à relier.";
+  if (!st.hasCoursesPage) {
+    msg += st.seen
+      ? ` Pas de page « Semestre » parmi les ${st.seen} pages que je vois (${(st.sample ?? []).join(", ")}). Si ton semestre n'y est pas, partage la page du dessus avec l'intégration ; sinon choisis-la à la main ci-contre (« Page des cours »).`
+      : " Je ne vois aucune page : dans Notion, sur GC3, « … » → Connexions → ajoute l'intégration.";
+  }
+  return msg;
 }
 
 const refresh = () => revalidatePath("/automatisations/pocket", "layout");
