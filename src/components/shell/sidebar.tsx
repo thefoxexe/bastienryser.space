@@ -38,7 +38,13 @@ export function Sidebar({
   const [todo, setTodo] = useState(0);
   useEffect(() => {
     let live = true;
-    todoPromise?.then((n) => live && setTodo(n)).catch(() => {});
+    if (!todoPromise) return;
+    // Ce qui arrive du serveur n'est pas une vraie promesse (pas de .catch) : on l'enveloppe.
+    Promise.resolve(todoPromise)
+      .then((n) => {
+        if (live) setTodo(Number(n) || 0);
+      })
+      .catch(() => {});
     return () => {
       live = false;
     };
