@@ -1,0 +1,307 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth";
+import { callEdgeFunction } from "@/lib/edge";
+import { AI_MODELS } from "@/lib/pocket-shared";
+import { createClient } from "@/lib/supabase/server";
+
+export type FormState = { ok?: boolean; error?: string; message?: string; nonce?: number };
+type EdgeResult = { ok?: boolean; error?: string; code?: string; message?: string; workspace?: string };
+
+const refresh = () => revalidatePath("/automatisations/pocket", "layout");
+const uuid = z.string().uuid();
+
+function edgeError(res: EdgeResult | null, fallback: string) {
+  if (!res) return "Le serveur ne répond pas : réessaie dans un instant.";
+  if (res.code === "NOT_FOUND" || /not found/i.test(res.message ?? "")) return "La fonction « pocket » n'est pas encore déployée sur Supabase.";
+  return res.error ?? fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Clés : testées puis rangées dans Vault par l'Edge Function, jamais stockées ici.
+// ---------------------------------------------------------------------------
+
+const KEY_ACTIONS = { pocket: "connect_pocket", notion: "connect_notion", mistral: "connect_mistral", webhook: "connect_webhook_secret" } as const;
+
+export async function connectKey(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const which = String(formData.get("which")) as keyof typeof KEY_ACTIONS;
+  if (!(which in KEY_ACTIONS)) return { error: "Clé inconnue." };
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: KEY_ACTIONS[which], key: String(formData.get("key") ?? "") }, 25_000);
+  if (!res?.ok) return { error: edgeError(res, "Clé refusée.") };
+  refresh();
+  return { ok: true, message: res.workspace ? `Connecté à l'espace « ${res.workspace} ».` : "Clé vérifiée et rangée dans le coffre.", nonce: Date.now() };
+}
+
+const aiSchema = z.object({ model: z.enum(AI_MODELS.map((m) => m.id) as [string, ...string[]]) });
+
+export async function saveAi(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = aiSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Modèle inconnu." };
+  const model = AI_MODELS.find((m) => m.id === parsed.data.model)!;
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("pocket_settings")
+    .update({ ai_provider: model.provider, ai_model: model.id, enabled: formData.get("enabled") === "on", updated_at: new Date().toISOString() })
+    .eq("id", true);
+  if (error) return { error: "Enregistrement impossible." };
+  refresh();
+  return { ok: true, message: "Enregistré.", nonce: Date.now() };
+}
+
+// ---------------------------------------------------------------------------
+// Enregistrements
+// ---------------------------------------------------------------------------
+
+export async function runNow(): Promise<FormState> {
+  await requireAdmin();
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "run" }, 15_000);
+  if (!res?.ok) return { error: edgeError(res, "Lancement impossible.") };
+  refresh();
+  return { ok: true, message: "C'est parti : les nouveautés arrivent dans une minute environ.", nonce: Date.now() };
+}
+
+const simulateSchema = z.object({
+  title: z.string().trim().max(200).default(""),
+  recordedAt: z.string().trim().max(40).default(""),
+  text: z.string().trim().min(40, "Colle au moins quelques phrases.").max(400_000, "Texte trop long."),
+});
+
+/** Un faux enregistrement, traité pour de vrai (horaire, IA, Notion) : pour tout essayer avant d'avoir le Pocket. */
+export async function simulate(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = simulateSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
+  const d = parsed.data;
+  // L'heure saisie est celle de Zurich : on la convertit avant l'envoi.
+  const recordedAt = d.recordedAt ? zurichToIso(d.recordedAt) : "";
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "simulate", title: d.title, recorded_at: recordedAt, text: d.text }, 20_000);
+  if (!res?.ok) return { error: edgeError(res, "Simulation impossible.") };
+  refresh();
+  return { ok: true, message: "Enregistrement ajouté : la fiche s'écrit (une à deux minutes).", nonce: Date.now() };
+}
+
+/** « 2026-12-17T08:25 » (heure de Zurich) → ISO UTC. */
+function zurichToIso(local: string) {
+  const guess = new Date(`${local}:00Z`);
+  const shown = new Date(guess.toLocaleString("en-US", { timeZone: "Europe/Zurich" }));
+  const utc = new Date(guess.toLocaleString("en-US", { timeZone: "UTC" }));
+  return new Date(guess.getTime() - (shown.getTime() - utc.getTime())).toISOString();
+}
+
+export async function reprocess(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Enregistrement inconnu." };
+  const res = await callEdgeFunction<EdgeResult>("pocket", { action: "process", id }, 15_000);
+  if (!res?.ok) return { error: edgeError(res, "Relance impossible.") };
+  refresh();
+  return { ok: true };
+}
+
+const classifySchema = z.object({
+  id: uuid,
+  kind: z.enum(["cours", "reunion", "idee", "autre"]),
+  target: z.string().default(""),
+});
+
+/** Tu choisis toi-même : type et dossier, puis la fiche s'écrit. */
+export async function classifyRecording(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = classifySchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Choix invalide." };
+  const { id, kind, target } = parsed.data;
+  const [type, ref] = target.split(":");
+  const courseId = type === "course" && uuid.safeParse(ref).success ? ref : null;
+  const businessId = type === "business" && uuid.safeParse(ref).success ? ref : null;
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("pocket_recordings")
+    .update({ kind, course_id: courseId, business_id: businessId, classified_by: "toi", status: "queued", attempts: 0, error: null, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) return { error: "Enregistrement impossible." };
+  await callEdgeFunction("pocket", { action: "process", id }, 15_000);
+  refresh();
+  revalidatePath("/");
+  return { ok: true, nonce: Date.now() };
+}
+
+export async function ignoreRecording(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Enregistrement inconnu." };
+  const supabase = await createClient();
+  await supabase.from("pocket_recordings").update({ status: "ignored", updated_at: new Date().toISOString() }).eq("id", id);
+  refresh();
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function deleteRecording(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Enregistrement inconnu." };
+  const supabase = await createClient();
+  await supabase.from("pocket_recordings").delete().eq("id", id);
+  refresh();
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Horaire
+// ---------------------------------------------------------------------------
+
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Heure au format HH:MM.");
+
+const slotSchema = z.object({
+  course: z.string().trim().min(1, "Nom du cours manquant.").max(80),
+  weekday: z.coerce.number().int().min(1).max(7),
+  starts: time,
+  ends: time,
+  location: z.string().trim().max(80).default(""),
+});
+
+async function courseIdFor(name: string) {
+  const supabase = await createClient();
+  const { data: found } = await supabase.from("courses").select("id").ilike("name", name).maybeSingle();
+  if (found) return found.id as string;
+  const { data, error } = await supabase.from("courses").insert({ name }).select("id").single();
+  if (error) throw new Error("Cours impossible à créer.");
+  return data.id as string;
+}
+
+export async function addSlot(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = slotSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
+  const d = parsed.data;
+  if (d.ends <= d.starts) return { error: "La fin doit venir après le début." };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("schedule_slots")
+    .insert({ course_id: await courseIdFor(d.course), weekday: d.weekday, starts: d.starts, ends: d.ends, location: d.location || null });
+  if (error) return { error: "Créneau impossible à ajouter." };
+  refresh();
+  return { ok: true, nonce: Date.now() };
+}
+
+export async function deleteSlot(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Créneau inconnu." };
+  const supabase = await createClient();
+  await supabase.from("schedule_slots").delete().eq("id", id);
+  refresh();
+  return { ok: true };
+}
+
+export async function deleteCourse(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Cours inconnu." };
+  const supabase = await createClient();
+  await supabase.from("courses").delete().eq("id", id);
+  refresh();
+  return { ok: true };
+}
+
+export type ReadSlot = { course: string; weekday: number; starts: string; ends: string; location: string };
+
+/** Photo ou PDF de l'horaire → créneaux proposés (rien n'est enregistré avant ta validation). */
+export async function readScheduleFile(_prev: FormState & { slots?: ReadSlot[] }, formData: FormData): Promise<FormState & { slots?: ReadSlot[] }> {
+  await requireAdmin();
+  const file = formData.get("file");
+  if (!(file instanceof File) || !file.size) return { error: "Choisis une image ou un PDF." };
+  if (file.size > 3_500_000) return { error: "Fichier trop lourd (3,5 Mo au plus) : envoie une capture plus légère." };
+  const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const res = await callEdgeFunction<EdgeResult & { slots?: ReadSlot[] }>("pocket", { action: "schedule_read", media_type: file.type, data }, 150_000);
+  if (!res?.ok || !res.slots) return { error: edgeError(res, "Horaire illisible.") };
+  if (!res.slots.length) return { error: "Aucun créneau trouvé sur ce fichier." };
+  return { ok: true, slots: res.slots, nonce: Date.now() };
+}
+
+export async function importSlots(slots: ReadSlot[], replace: boolean): Promise<FormState> {
+  await requireAdmin();
+  const parsed = z.array(slotSchema).max(80).safeParse(slots);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Créneaux invalides." };
+  const supabase = await createClient();
+  if (replace) await supabase.from("schedule_slots").delete().not("id", "is", null);
+  const rows = [];
+  for (const s of parsed.data) {
+    if (s.ends <= s.starts) continue;
+    rows.push({ course_id: await courseIdFor(s.course), weekday: s.weekday, starts: s.starts, ends: s.ends, location: s.location || null });
+  }
+  const { error } = await supabase.from("schedule_slots").insert(rows);
+  if (error) return { error: "Import impossible." };
+  refresh();
+  return { ok: true, message: `${rows.length} créneau${rows.length > 1 ? "x" : ""} importé${rows.length > 1 ? "s" : ""}.` };
+}
+
+// ---------------------------------------------------------------------------
+// Notion
+// ---------------------------------------------------------------------------
+
+export type NotionPage = { id: string; title: string; url: string; icon: string | null; edited: string | null; parent: string | null };
+
+export async function searchNotion(query: string): Promise<{ pages?: NotionPage[]; error?: string }> {
+  await requireAdmin();
+  const res = await callEdgeFunction<EdgeResult & { pages?: NotionPage[] }>("pocket", { action: "notion_search", query: query.slice(0, 200) }, 20_000);
+  if (!res?.ok) return { error: edgeError(res, "Recherche impossible.") };
+  return { pages: res.pages ?? [] };
+}
+
+const targetSchema = z.object({ target: z.string().min(1), pageId: z.string().min(10).max(64), url: z.string().url().max(500) });
+
+/** Une page Notion devient le dossier d'un cours, d'un business, ou la page « à classer ». */
+export async function linkNotionPage(target: string, pageId: string, url: string): Promise<FormState> {
+  await requireAdmin();
+  const parsed = targetSchema.safeParse({ target, pageId, url });
+  if (!parsed.success || !/^https:\/\/(www\.)?notion\.(so|site)\//.test(url)) return { error: "Page invalide." };
+  const supabase = await createClient();
+  const [type, ref] = target.split(":");
+  let error: unknown = null;
+  if (type === "inbox") ({ error } = await supabase.from("pocket_settings").update({ notion_inbox_page_id: pageId, notion_inbox_url: url }).eq("id", true));
+  else if (type === "course" && uuid.safeParse(ref).success) ({ error } = await supabase.from("courses").update({ notion_page_id: pageId, notion_url: url }).eq("id", ref));
+  else if (type === "business" && uuid.safeParse(ref).success) ({ error } = await supabase.from("businesses").update({ notion_page_id: pageId, notion_url: url }).eq("id", ref));
+  else return { error: "Destination inconnue." };
+  if (error) return { error: "Enregistrement impossible." };
+  refresh();
+  return { ok: true };
+}
+
+export async function unlinkNotionPage(target: string): Promise<FormState> {
+  await requireAdmin();
+  const supabase = await createClient();
+  const [type, ref] = target.split(":");
+  if (type === "inbox") await supabase.from("pocket_settings").update({ notion_inbox_page_id: null, notion_inbox_url: null }).eq("id", true);
+  else if (type === "course" && uuid.safeParse(ref).success) await supabase.from("courses").update({ notion_page_id: null, notion_url: null }).eq("id", ref);
+  else if (type === "business" && uuid.safeParse(ref).success) await supabase.from("businesses").update({ notion_page_id: null, notion_url: null }).eq("id", ref);
+  refresh();
+  return { ok: true };
+}
+
+/** Crée une sous-page dans Notion (un dossier de cours, par exemple) et la relie tout de suite. */
+export async function createNotionFolder(parentId: string, title: string, target: string): Promise<FormState> {
+  await requireAdmin();
+  if (!title.trim() || parentId.length < 10) return { error: "Choisis une page parente et un nom." };
+  const res = await callEdgeFunction<EdgeResult & { page?: NotionPage }>("pocket", { action: "notion_create", parent_id: parentId, title: title.trim().slice(0, 120) }, 20_000);
+  if (!res?.ok || !res.page) return { error: edgeError(res, "Création impossible.") };
+  if (target) return linkNotionPage(target, res.page.id, res.page.url);
+  refresh();
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Recettes
+// ---------------------------------------------------------------------------
+
+const recipeSchema = z.object({ kind: z.enum(["cours", "reunion", "idee", "autre"]), instructions: z.string().trim().min(20, "Consigne trop courte.").max(4000, "Consigne trop longue.") });
+
+export async function saveRecipe(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = recipeSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("pocket_recipes").update({ instructions: parsed.data.instructions, updated_at: new Date().toISOString() }).eq("kind", parsed.data.kind);
+  if (error) return { error: "Enregistrement impossible." };
+  refresh();
+  return { ok: true, message: "Recette enregistrée.", nonce: Date.now() };
+}

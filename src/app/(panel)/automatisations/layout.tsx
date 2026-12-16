@@ -2,7 +2,7 @@ import { Workflow } from "lucide-react";
 import { SectionFrame, type FrameSection } from "@/components/shell/section-frame";
 import { listBusinesses } from "@/lib/data";
 
-/** Ce qui travaille pour toi : l'office des agents et leur prospection. Les résultats, eux, restent dans chaque business. */
+/** Ce qui travaille pour toi : l'office des agents, leur prospection et le Pocket. Les résultats, eux, restent dans chaque business. */
 export default async function AutomationsLayout({ children }: LayoutProps<"/automatisations">) {
   const agents = (await listBusinesses()).filter((b) => b.modules.includes("prospection"));
   const many = agents.length > 1;
@@ -22,6 +22,18 @@ export default async function AutomationsLayout({ children }: LayoutProps<"/auto
         ],
       },
     ];
+  });
+  const pocket = "/automatisations/pocket";
+  sections.push({
+    label: "Pocket",
+    href: pocket,
+    tabs: [
+      { href: pocket, label: "Enregistrements" },
+      { href: `${pocket}/horaire`, label: "Horaire" },
+      { href: `${pocket}/notion`, label: "Notion" },
+      { href: `${pocket}/recettes`, label: "Recettes" },
+      { href: `${pocket}/reglages`, label: "Réglages" },
+    ],
   });
 
   return (

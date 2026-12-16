@@ -1,0 +1,269 @@
+// IA de Pocket : classe un enregistrement (cours, réunion, idée…) puis écrit sa fiche.
+// Deux fournisseurs au choix dans le panel : Claude (clé ANTHROPIC_API_KEY, déjà utilisée par les agents)
+// ou Mistral (clé rangée dans Vault). Sorties JSON contraintes par un schéma dans les deux cas.
+
+export type Provider = { kind: "anthropic"; model: string } | { kind: "mistral"; model: string; key: string };
+
+type Content = string | ({ type: "text"; text: string } | { type: "image"; mediaType: string; data: string })[];
+
+/** Modèles proposés dans le panel (prix par million de jetons, entrée / sortie, en dollars). */
+export const MODELS = {
+  anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  mistral: ["mistral-medium-latest", "mistral-small-latest", "mistral-large-latest"],
+} as const;
+
+async function anthropicJson<T>(model: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number): Promise<T> {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) throw new Error("ANTHROPIC_API_KEY absente des secrets Supabase.");
+  const parts = typeof content === "string"
+    ? content
+    : content.map((c) => (c.type === "text" ? c : { type: "image", source: { type: "base64", media_type: c.mediaType, data: c.data } }));
+  // Opus 5.5 et Sonnet 5.5 : en cas de refus de sécurité, l'API relance d'elle-même sur un autre modèle.
+  const fallback = model === "claude-opus-5-5" || model === "claude-sonnet-5-5";
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      ...(fallback ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}),
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      ...(fallback ? { fallbacks: "default" } : {}),
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+      output_config: { effort: "medium", format: { type: "json_schema", schema } },
+      messages: [{ role: "user", content: parts }],
+    }),
+    signal: AbortSignal.timeout(140_000),
+  });
+  const data = (await res.json().catch(() => ({}))) as { content?: { type: string; text?: string }[]; error?: { message?: string }; stop_reason?: string };
+  if (!res.ok) throw new Error(`Claude : ${data.error?.message ?? `erreur ${res.status}`}`);
+  if (data.stop_reason === "refusal") throw new Error("Claude a refusé de traiter cet enregistrement.");
+  if (data.stop_reason === "max_tokens") throw new Error("Fiche trop longue pour une seule réponse : réessaie, ou découpe l'enregistrement.");
+  const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error("Réponse de Claude illisible.");
+  }
+}
+
+async function mistralJson<T>(model: string, key: string, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number): Promise<T> {
+  const user = typeof content === "string"
+    ? content
+    : content.map((c) => (c.type === "text" ? { type: "text", text: c.text } : { type: "image_url", image_url: `data:${c.mediaType};base64,${c.data}` }));
+  const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      response_format: { type: "json_schema", json_schema: { name: "reponse", schema, strict: true } },
+    }),
+    signal: AbortSignal.timeout(140_000),
+  });
+  const data = (await res.json().catch(() => ({}))) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; message?: string; detail?: unknown };
+  if (res.status === 401) throw new Error("Clé Mistral refusée.");
+  if (res.status === 429) throw new Error("Mistral : limite de l'offre gratuite atteinte, réessaie plus tard.");
+  if (!res.ok) throw new Error(`Mistral : ${data.message ?? `erreur ${res.status}`}`);
+  const choice = data.choices?.[0];
+  if (choice?.finish_reason === "length") throw new Error("Fiche trop longue pour une seule réponse.");
+  try {
+    return JSON.parse(choice?.message?.content ?? "") as T;
+  } catch {
+    throw new Error("Réponse de Mistral illisible.");
+  }
+}
+
+function askJson<T>(p: Provider, system: string, content: Content, schema: Record<string, unknown>, maxTokens: number) {
+  return p.kind === "anthropic" ? anthropicJson<T>(p.model, system, content, schema, maxTokens) : mistralJson<T>(p.model, p.key, system, content, schema, maxTokens);
+}
+
+export async function mistralTest(key: string) {
+  const res = await fetch("https://api.mistral.ai/v1/models", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+  if (res.status === 401) throw new Error("Clé Mistral refusée.");
+  if (!res.ok) throw new Error(`Mistral : erreur ${res.status}`);
+}
+
+// --- Classement --------------------------------------------------------------------------------
+
+export type Kind = "cours" | "reunion" | "idee" | "autre";
+export type Classification = { kind: Kind; business: string; course: string; confidence: number; reason: string; title: string };
+
+const classifySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind", "business", "course", "confidence", "reason", "title"],
+  properties: {
+    kind: { type: "string", enum: ["cours", "reunion", "idee", "autre"] },
+    business: { type: "string", description: "Identifiant (slug) du business concerné, ou chaîne vide." },
+    course: { type: "string", description: "Nom exact du cours concerné, ou chaîne vide." },
+    confidence: { type: "number", description: "Certitude de 0 à 1." },
+    reason: { type: "string", description: "Pourquoi, en une phrase." },
+    title: { type: "string", description: "Titre court et parlant pour la fiche (sans date)." },
+  },
+};
+
+export type Context = {
+  businesses: { slug: string; name: string; description: string | null; websites: string[]; projects: string[] }[];
+  courses: string[];
+};
+
+export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string }) {
+  const system = [
+    "Tu ranges les enregistrements audio de Bastien (étudiant et entrepreneur en Suisse romande).",
+    "Types : « cours » (un cours ou une formation), « reunion » (échange avec un client, un associé, un fournisseur), « idee » (Bastien qui parle seul d'une idée, d'un plan), « autre ».",
+    "Business : uniquement si l'enregistrement concerne clairement l'un d'eux (indice : le sujet, le client, les mots-clés, les projets en cours). Un site web pour un client relève de l'agence web.",
+    "Cours : uniquement un nom de la liste, s'il correspond clairement.",
+    "Confiance basse (< 0.6) quand tu hésites : Bastien choisira lui-même.",
+  ].join("\n");
+  const list = ctx.businesses
+    .map((b) => `- ${b.slug} : ${b.name}${b.description ? ` (${b.description})` : ""}${b.websites.length ? ` · ${b.websites.join(", ")}` : ""}${b.projects.length ? ` · projets : ${b.projects.join(", ")}` : ""}`)
+    .join("\n");
+  const user = [
+    `Business :\n${list || "(aucun)"}`,
+    `Cours : ${ctx.courses.length ? ctx.courses.join(", ") : "(aucun)"}`,
+    `Titre Pocket : ${rec.title ?? "(aucun)"}`,
+    `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
+    `Contenu (début) :\n${rec.text.slice(0, 12_000)}`,
+  ].join("\n\n");
+  return askJson<Classification>(p, system, user, classifySchema, 1500);
+}
+
+// --- Fiche -------------------------------------------------------------------------------------
+
+export type Sheet = {
+  title: string;
+  summary: string;
+  sections: { heading: string; points: string[] }[];
+  terms: { term: string; definition: string }[];
+  diagram: string;
+  questions: string[];
+  decisions: string[];
+  tasks: { title: string; due: string }[];
+};
+
+const sheetSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "summary", "sections", "terms", "diagram", "questions", "decisions", "tasks"],
+  properties: {
+    title: { type: "string" },
+    summary: { type: "string", description: "L'essentiel en quelques phrases." },
+    sections: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["heading", "points"], properties: { heading: { type: "string" }, points: { type: "array", items: { type: "string" } } } },
+    },
+    terms: {
+      type: "array",
+      description: "Termes importants et leur définition (vide si sans objet).",
+      items: { type: "object", additionalProperties: false, required: ["term", "definition"], properties: { term: { type: "string" }, definition: { type: "string" } } },
+    },
+    diagram: { type: "string", description: "Schéma Mermaid valide (flowchart, mindmap…) s'il aide vraiment, sinon chaîne vide." },
+    questions: { type: "array", items: { type: "string" }, description: "Questions de révision (cours), sinon vide." },
+    decisions: { type: "array", items: { type: "string" }, description: "Décisions prises (réunion), sinon vide." },
+    tasks: {
+      type: "array",
+      description: "Choses à faire, avec échéance AAAA-MM-JJ si elle a été dite, sinon chaîne vide.",
+      items: { type: "object", additionalProperties: false, required: ["title", "due"], properties: { title: { type: "string" }, due: { type: "string" } } },
+    },
+  },
+};
+
+export function writeSheet(p: Provider, recipe: string, rec: { title: string; where: string; recordedAt: string | null; transcript: string; pocketSummary: string | null }) {
+  const system = [
+    "Tu écris des fiches en français (Suisse romande), claires, bien structurées, agréables à relire dans Notion.",
+    "Phrases courtes, pas de remplissage. Mets en **gras** les mots essentiels. N'invente jamais rien qui ne soit pas dans l'enregistrement.",
+    "Le texte vient d'une transcription automatique : corrige les mots mal transcrits quand le sens est évident.",
+    `Consignes pour ce type d'enregistrement : ${recipe}`,
+  ].join("\n");
+  const user = [
+    `Titre provisoire : ${rec.title}`,
+    `Rangé dans : ${rec.where}`,
+    `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
+    rec.pocketSummary ? `Résumé déjà fait par Pocket (à améliorer, pas à recopier) :\n${rec.pocketSummary.slice(0, 8000)}` : "",
+    `Transcription :\n${rec.transcript.slice(0, 400_000)}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return askJson<Sheet>(p, system, user, sheetSchema, 16_000);
+}
+
+// --- Horaire depuis une photo ou un PDF -------------------------------------------------------
+
+export type Slot = { course: string; weekday: number; starts: string; ends: string; location: string };
+
+const slotsSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["slots"],
+  properties: {
+    slots: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["course", "weekday", "starts", "ends", "location"],
+        properties: {
+          course: { type: "string", description: "Nom du cours, court et constant d'une semaine à l'autre." },
+          weekday: { type: "integer", description: "1 = lundi … 7 = dimanche." },
+          starts: { type: "string", description: "HH:MM" },
+          ends: { type: "string", description: "HH:MM" },
+          location: { type: "string", description: "Salle ou lieu, sinon chaîne vide." },
+        },
+      },
+    },
+  },
+};
+
+export async function readSchedule(p: Provider, file: { mediaType: string; data: string }) {
+  const system = "Tu lis un horaire de cours (photo, capture ou PDF) et tu en sors chaque créneau hebdomadaire. Un même cours garde exactement le même nom partout.";
+  if (file.mediaType === "application/pdf") {
+    if (p.kind === "mistral") throw new Error("Pour un PDF, choisis Claude dans les réglages ou envoie une capture d'écran.");
+    return pdfSchedule(p.model, system, file.data);
+  }
+  const content: Content = [
+    { type: "image", mediaType: file.mediaType, data: file.data },
+    { type: "text", text: "Sors tous les créneaux de cet horaire." },
+  ];
+  return (await askJson<{ slots: Slot[] }>(p, system, content, slotsSchema, 8000)).slots;
+}
+
+/** PDF : seulement avec Claude, qui lit les documents directement. */
+async function pdfSchedule(model: string, system: string, data: string): Promise<Slot[]> {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) throw new Error("ANTHROPIC_API_KEY absente des secrets Supabase.");
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({
+      model,
+      max_tokens: 8000,
+      system,
+      output_config: { effort: "medium", format: { type: "json_schema", schema: slotsSchema } },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "document", source: { type: "base64", media_type: "application/pdf", data } },
+            { type: "text", text: "Sors tous les créneaux de cet horaire." },
+          ],
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(140_000),
+  });
+  const out = (await res.json().catch(() => ({}))) as { content?: { type: string; text?: string }[]; error?: { message?: string } };
+  if (!res.ok) throw new Error(`Claude : ${out.error?.message ?? `erreur ${res.status}`}`);
+  try {
+    return (JSON.parse((out.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("")) as { slots: Slot[] }).slots;
+  } catch {
+    throw new Error("Horaire illisible.");
+  }
+}

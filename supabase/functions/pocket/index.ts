@@ -1,0 +1,470 @@
+// Pocket → classement → fiche → Notion.
+// - pg_cron (toutes les 15 minutes) : nouveaux enregistrements chez Pocket, puis traitement de la file.
+// - Webhook Pocket (?hook=<jeton>, signature X-HeyPocket-Signature vérifiée) : traitement dès que la transcription est prête.
+// - Admin (panel) : connexion des clés (testées puis rangées dans Vault), lancer maintenant, simuler un enregistrement,
+//   retraiter, chercher et créer des pages Notion, lire un horaire depuis une photo ou un PDF.
+// Les clés Pocket, Notion et Mistral ne quittent jamais cette fonction.
+
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.118.0";
+import { bullet, callout, code, createPage, divider, getPage, h2, longText, NotionError, notionTest, para, searchPages, todo, toggle } from "../_shared/notion.ts";
+import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
+import { classify, type Context, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, writeSheet } from "../_shared/pocket-ai.ts";
+import { sendAll } from "../_shared/push.ts";
+import { adminClient, heartbeat, isAdminRequest, isCronRequest, json, readToken, storeToken } from "../_shared/supabase.ts";
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
+
+type Settings = {
+  enabled: boolean;
+  pocket_key_ref: string | null;
+  webhook_secret_ref: string | null;
+  notion_key_ref: string | null;
+  mistral_key_ref: string | null;
+  ai_provider: "anthropic" | "mistral";
+  ai_model: string;
+  notion_inbox_page_id: string | null;
+  webhook_token: string;
+  last_polled_at: string | null;
+};
+
+type Row = {
+  id: string;
+  pocket_id: string | null;
+  source: "pocket" | "test";
+  title: string | null;
+  recorded_at: string | null;
+  duration_s: number | null;
+  transcript: string | null;
+  pocket_summary: string | null;
+  pocket_actions: { title: string; due: string | null }[];
+  kind: Kind | null;
+  course_id: string | null;
+  business_id: string | null;
+  classified_by: "horaire" | "ia" | "toi" | null;
+  attempts: number;
+};
+
+const LABEL: Record<Kind, string> = { cours: "Cours", reunion: "Réunion", idee: "Idée", autre: "Note" };
+const TZ = "Europe/Zurich";
+const MAX_PER_RUN = 3;
+
+async function settings(db: SupabaseClient): Promise<Settings> {
+  const { data } = await db.from("pocket_settings").select("*").eq("id", true).maybeSingle();
+  if (!data) throw new Error("Table pocket_settings absente : applique la migration Pocket.");
+  return data as Settings;
+}
+
+async function provider(db: SupabaseClient, s: Settings): Promise<Provider> {
+  if (s.ai_provider === "mistral") {
+    const key = await readToken(db, s.mistral_key_ref);
+    if (!key) throw new Error("Mistral choisi, mais aucune clé Mistral n'est enregistrée.");
+    return { kind: "mistral", model: (MODELS.mistral as readonly string[]).includes(s.ai_model) ? s.ai_model : "mistral-medium-latest", key };
+  }
+  return { kind: "anthropic", model: (MODELS.anthropic as readonly string[]).includes(s.ai_model) ? s.ai_model : "claude-opus-5-5" };
+}
+
+// --- Récupération chez Pocket ------------------------------------------------------------------
+
+/** Prêt à traiter : un résumé Pocket, ou une transcription d'un enregistrement fini depuis 20 minutes. */
+function ready(r: PocketRecording) {
+  if (r.summary) return true;
+  if (!r.transcript) return false;
+  const done = r.state && /complet|done|ready|finish|summar/i.test(r.state);
+  const old = r.recordedAt && Date.now() - new Date(r.recordedAt).getTime() > 20 * 60_000 + (r.durationS ?? 0) * 1000;
+  return Boolean(done || old);
+}
+
+async function upsertRecording(db: SupabaseClient, r: PocketRecording) {
+  const { data: cur } = await db.from("pocket_recordings").select("id, status").eq("pocket_id", r.pocketId).maybeSingle();
+  // Déjà traité ou en cours : on ne touche à rien (une modification chez Pocket ne refait pas la fiche toute seule).
+  if (cur && !["waiting", "error"].includes(cur.status)) return;
+  const row = {
+    pocket_id: r.pocketId,
+    source: "pocket",
+    title: r.title,
+    recorded_at: r.recordedAt,
+    duration_s: r.durationS,
+    language: r.language,
+    transcript: r.transcript,
+    pocket_summary: r.summary,
+    pocket_actions: r.actions,
+    status: ready(r) ? "queued" : "waiting",
+    error: null,
+    updated_at: new Date().toISOString(),
+  };
+  if (cur) await db.from("pocket_recordings").update(row).eq("id", cur.id);
+  else await db.from("pocket_recordings").insert(row);
+}
+
+async function poll(db: SupabaseClient, s: Settings) {
+  const key = await readToken(db, s.pocket_key_ref);
+  if (!key) return { polled: false, found: 0 };
+  // Deux jours de recouvrement : un enregistrement synchronisé en retard depuis l'appareil n'est pas manqué.
+  const since = new Date(new Date(s.last_polled_at ?? Date.now() - 7 * 86400_000).getTime() - 2 * 86400_000).toISOString().slice(0, 10);
+  const list = await listRecordings(key, since);
+  const ids = list.map((r) => r.id);
+  const { data: known } = ids.length ? await db.from("pocket_recordings").select("pocket_id, status").in("pocket_id", ids) : { data: [] };
+  const status = new Map((known ?? []).map((k) => [k.pocket_id as string, k.status as string]));
+  const todo = ids.filter((id) => !status.has(id) || status.get(id) === "waiting").slice(0, 12);
+  for (const id of todo) await upsertRecording(db, await getRecording(key, id));
+  await db.from("pocket_settings").update({ last_polled_at: new Date().toISOString(), last_error: null }).eq("id", true);
+  return { polled: true, found: todo.length };
+}
+
+// --- Classement --------------------------------------------------------------------------------
+
+function zurichParts(iso: string) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(get("weekday")) + 1;
+  return { weekday, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
+}
+
+const toMin = (t: string) => {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + (m || 0);
+};
+
+/** Le créneau de l'horaire où tombe l'enregistrement (10 minutes de marge avant le début, 15 après la fin). */
+async function slotCourse(db: SupabaseClient, recordedAt: string | null) {
+  if (!recordedAt) return null;
+  const { weekday, minutes } = zurichParts(recordedAt);
+  const { data } = await db.from("schedule_slots").select("course_id, starts, ends").eq("weekday", weekday);
+  const hit = (data ?? []).find((s) => minutes >= toMin(s.starts as string) - 10 && minutes <= toMin(s.ends as string) + 15);
+  return (hit?.course_id as string | undefined) ?? null;
+}
+
+async function context(db: SupabaseClient): Promise<Context & { bySlug: Map<string, string>; byCourse: Map<string, string> }> {
+  const [{ data: biz }, { data: projects }, { data: courses }] = await Promise.all([
+    db.from("businesses").select("id, slug, name, description, websites").is("archived_at", null),
+    db.from("projects").select("business_id, name, status").neq("status", "done"),
+    db.from("courses").select("id, name"),
+  ]);
+  return {
+    businesses: (biz ?? []).map((b) => ({
+      slug: b.slug as string,
+      name: b.name as string,
+      description: (b.description as string | null) ?? null,
+      websites: (b.websites as string[] | null) ?? [],
+      projects: (projects ?? []).filter((p) => p.business_id === b.id).map((p) => p.name as string).slice(0, 15),
+    })),
+    courses: (courses ?? []).map((c) => c.name as string),
+    bySlug: new Map((biz ?? []).map((b) => [b.slug as string, b.id as string])),
+    byCourse: new Map((courses ?? []).map((c) => [(c.name as string).toLowerCase(), c.id as string])),
+  };
+}
+
+// --- Traitement --------------------------------------------------------------------------------
+
+function sheetBlocks(sheet: Sheet, row: Row, where: string) {
+  const blocks: Record<string, unknown>[] = [callout(sheet.summary)];
+  if (sheet.decisions.length) blocks.push(h2("Décisions"), ...sheet.decisions.map(bullet));
+  for (const s of sheet.sections) blocks.push(h2(s.heading), ...s.points.map(bullet));
+  if (sheet.terms.length) blocks.push(h2("Définitions"), ...sheet.terms.map((t) => bullet(`**${t.term}** : ${t.definition}`)));
+  if (sheet.diagram.trim()) blocks.push(h2("Schéma"), code(sheet.diagram.trim()));
+  if (sheet.questions.length) blocks.push(h2("Questions de révision"), ...sheet.questions.map((q) => todo(q)));
+  if (sheet.tasks.length) blocks.push(h2("À faire"), ...sheet.tasks.map((t) => todo(t.due ? `${t.title} (pour le ${t.due})` : t.title)));
+  const when = row.recorded_at
+    ? new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(row.recorded_at))
+    : "date inconnue";
+  const length = row.duration_s ? ` · ${Math.round(row.duration_s / 60)} min` : "";
+  blocks.push(divider(), para(`Enregistré ${when}${length} · ${where} · fiche écrite depuis le panel`));
+  if (row.transcript) blocks.push(toggle("Retranscription complète", longText(row.transcript)));
+  return blocks;
+}
+
+async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Awaited<ReturnType<typeof context>>, row: Row) {
+  const text = row.transcript ?? row.pocket_summary ?? "";
+  if (!text.trim()) throw new Error("Ni transcription ni résumé : rien à mettre en forme.");
+
+  // 1. Classement : ton choix, sinon l'horaire, sinon l'IA.
+  let { kind, course_id: courseId, business_id: businessId, classified_by: by } = row;
+  let title = row.title;
+  if (!kind) {
+    const course = await slotCourse(db, row.recorded_at);
+    if (course) {
+      kind = "cours";
+      courseId = course;
+      by = "horaire";
+    } else {
+      const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text });
+      kind = c.kind;
+      courseId = c.course ? (ctx.byCourse.get(c.course.toLowerCase()) ?? null) : null;
+      businessId = c.business ? (ctx.bySlug.get(c.business) ?? null) : null;
+      by = "ia";
+      title = title ?? c.title;
+      const unsure = c.confidence < 0.6 || (kind === "cours" && !courseId);
+      await db
+        .from("pocket_recordings")
+        .update({ kind, course_id: courseId, business_id: businessId, classified_by: by, confidence: c.confidence, reason: c.reason, title, updated_at: new Date().toISOString() })
+        .eq("id", row.id);
+      if (unsure) {
+        await db.from("pocket_recordings").update({ status: "needs_review" }).eq("id", row.id);
+        await sendAll(db, { title: "Pocket : à classer", body: `${title ?? "Un enregistrement"} : je ne sais pas où le ranger.`, url: "/automatisations/pocket", tag: `pocket-${row.id}` }).catch(() => {});
+        return;
+      }
+    }
+  }
+
+  // 2. Où ça va.
+  const [{ data: course }, { data: biz }] = await Promise.all([
+    courseId ? db.from("courses").select("name, notion_page_id").eq("id", courseId).maybeSingle() : Promise.resolve({ data: null }),
+    businessId ? db.from("businesses").select("name, notion_page_id").eq("id", businessId).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const where = course ? `Cours de ${course.name}` : biz ? biz.name : "À classer";
+  const target = (course?.notion_page_id as string | null) ?? (biz?.notion_page_id as string | null) ?? s.notion_inbox_page_id;
+
+  // 3. La fiche.
+  const { data: recipe } = await db.from("pocket_recipes").select("instructions").eq("kind", kind).maybeSingle();
+  const sheet = await writeSheet(ai, (recipe?.instructions as string) ?? "Résumé clair et structuré.", {
+    title: title ?? LABEL[kind],
+    where,
+    recordedAt: row.recorded_at,
+    transcript: text,
+    pocketSummary: row.transcript ? row.pocket_summary : null,
+  });
+
+  // 4. Notion (si branché).
+  let notion: { id: string; url: string } | null = null;
+  const token = await readToken(db, s.notion_key_ref);
+  if (token && target) {
+    const day = row.recorded_at ? new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "short" }).format(new Date(row.recorded_at)) : null;
+    const page = await createPage(token, target, `${day ? `${day} · ` : ""}${sheet.title}`, sheetBlocks(sheet, { ...row, kind, course_id: courseId, business_id: businessId }, where));
+    notion = { id: page.id, url: page.url };
+  }
+
+  // 5. Tâches d'une réunion ou d'une idée : dans le business concerné.
+  let tasks = 0;
+  if (businessId && (kind === "reunion" || kind === "idee") && sheet.tasks.length) {
+    const { data: last } = await db.from("project_tasks").select("position").eq("business_id", businessId).order("position", { ascending: false }).limit(1).maybeSingle();
+    const rows = sheet.tasks.slice(0, 20).map((t, i) => ({
+      business_id: businessId,
+      title: t.title.slice(0, 200),
+      due_date: /^\d{4}-\d{2}-\d{2}$/.test(t.due) ? t.due : null,
+      notes: `Depuis l'enregistrement « ${sheet.title} »${notion ? ` : ${notion.url}` : ""}`.slice(0, 4000),
+      position: ((last?.position as number | undefined) ?? 0) + i + 1,
+    }));
+    const { error } = await db.from("project_tasks").insert(rows);
+    if (!error) tasks = rows.length;
+  }
+
+  await db
+    .from("pocket_recordings")
+    .update({
+      status: "done",
+      kind,
+      course_id: courseId,
+      business_id: businessId,
+      classified_by: by,
+      title: sheet.title,
+      result: sheet,
+      notion_page_id: notion?.id ?? null,
+      notion_url: notion?.url ?? null,
+      tasks_created: tasks,
+      error: token && !target ? "Fiche écrite, mais aucune page Notion d'arrivée n'est choisie." : null,
+      processed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", row.id);
+  await sendAll(db, {
+    title: `Pocket · ${LABEL[kind]}`,
+    body: `${sheet.title} : ${notion ? `rangé dans ${where}` : "fiche prête dans le panel"}${tasks ? `, ${tasks} tâche${tasks > 1 ? "s" : ""} ajoutée${tasks > 1 ? "s" : ""}` : ""}.`,
+    url: notion?.url ?? "/automatisations/pocket",
+    tag: `pocket-${row.id}`,
+  }).catch(() => {});
+}
+
+async function processQueue(db: SupabaseClient, only?: string) {
+  const s = await settings(db);
+  // Un traitement coupé net (délai dépassé) repart après 20 minutes.
+  await db
+    .from("pocket_recordings")
+    .update({ status: "queued" })
+    .eq("status", "processing")
+    .lt("updated_at", new Date(Date.now() - 20 * 60_000).toISOString());
+  let q = db.from("pocket_recordings").select("*").eq("status", "queued").order("created_at").limit(MAX_PER_RUN);
+  if (only) q = db.from("pocket_recordings").select("*").eq("id", only).limit(1);
+  const { data: rows } = await q;
+  if (!rows?.length) return 0;
+  const ai = await provider(db, s);
+  const ctx = await context(db);
+  let done = 0;
+  for (const row of rows as Row[]) {
+    await db.from("pocket_recordings").update({ status: "processing", attempts: row.attempts + 1, updated_at: new Date().toISOString() }).eq("id", row.id);
+    try {
+      await processOne(db, s, ai, ctx, row);
+      done++;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // Erreur passagère : nouvel essai au prochain passage (3 essais en tout).
+      const again = row.attempts + 1 < 3 && !(e instanceof NotionError && e.status === 404);
+      await db.from("pocket_recordings").update({ status: again ? "queued" : "error", error: message, updated_at: new Date().toISOString() }).eq("id", row.id);
+    }
+  }
+  return done;
+}
+
+async function run(db: SupabaseClient, force = false) {
+  try {
+    const s = await settings(db);
+    if (!s.enabled && !force) return;
+    let polled = { polled: false, found: 0 };
+    try {
+      polled = await poll(db, s);
+    } catch (e) {
+      await db.from("pocket_settings").update({ last_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
+    }
+    const done = await processQueue(db);
+    await heartbeat(db, "pocket", true, `${polled.found} nouveau${polled.found > 1 ? "x" : ""}, ${done} rangé${done > 1 ? "s" : ""}`);
+  } catch (e) {
+    await heartbeat(db, "pocket", false, e instanceof Error ? e.message : String(e));
+  }
+}
+
+// --- Entrée ------------------------------------------------------------------------------------
+
+const later = (p: Promise<unknown>) => EdgeRuntime.waitUntil(p.catch((e) => console.error("pocket", e)));
+
+async function connectKey(db: SupabaseClient, field: "pocket_key_ref" | "notion_key_ref" | "mistral_key_ref" | "webhook_secret_ref", value: string, name: string) {
+  const s = await settings(db);
+  const ref = await storeToken(db, value, `pocket:${name}`, s[field]);
+  await db.from("pocket_settings").update({ [field]: ref, updated_at: new Date().toISOString() }).eq("id", true);
+}
+
+Deno.serve(async (req) => {
+  const db = adminClient();
+  const url = new URL(req.url);
+
+  // Webhook Pocket : le jeton de l'adresse, puis la signature si un secret est enregistré.
+  const hook = url.searchParams.get("hook");
+  if (hook) {
+    const raw = await req.text();
+    const s = await settings(db).catch(() => null);
+    if (!s || hook !== s.webhook_token) return json({ error: "unknown hook" }, 404);
+    const secret = await readToken(db, s.webhook_secret_ref);
+    if (secret && !(await verifyPocketSignature(secret, req.headers, raw))) return json({ error: "bad signature" }, 401);
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return json({ ok: true });
+    }
+    const event = String(payload.event ?? "");
+    const id = webhookRecordingId(payload);
+    if (id && s.enabled && ["transcription.completed", "summary.completed", "summary.regenerated", "recording.created"].includes(event)) {
+      later(
+        (async () => {
+          const key = await readToken(db, s.pocket_key_ref);
+          if (!key) return;
+          await upsertRecording(db, await getRecording(key, id));
+          await processQueue(db);
+        })(),
+      );
+    }
+    return json({ ok: true });
+  }
+
+  const cron = await isCronRequest(req);
+  const admin = !cron && (await isAdminRequest(req));
+  if (!cron && !admin) return json({ error: "unauthorized" }, 401);
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const action = String(body.action ?? "");
+
+  if (cron || action === "run") {
+    later(run(db, !cron));
+    return json({ ok: true, started: true });
+  }
+
+  try {
+    switch (action) {
+      case "connect_pocket": {
+        const key = String(body.key ?? "").trim();
+        if (key.length < 10) return json({ ok: false, error: "Clé Pocket invalide." });
+        await pocketTest(key);
+        await connectKey(db, "pocket_key_ref", key, "api");
+        later(run(db));
+        return json({ ok: true });
+      }
+      case "connect_webhook_secret": {
+        const secret = String(body.key ?? "").trim();
+        if (secret.length < 8) return json({ ok: false, error: "Secret trop court." });
+        await connectKey(db, "webhook_secret_ref", secret, "webhook");
+        return json({ ok: true });
+      }
+      case "connect_notion": {
+        const key = String(body.key ?? "").trim();
+        if (key.length < 10) return json({ ok: false, error: "Jeton Notion invalide." });
+        const me = await notionTest(key);
+        await connectKey(db, "notion_key_ref", key, "notion");
+        return json({ ok: true, workspace: me.workspace });
+      }
+      case "connect_mistral": {
+        const key = String(body.key ?? "").trim();
+        if (key.length < 10) return json({ ok: false, error: "Clé Mistral invalide." });
+        await mistralTest(key);
+        await connectKey(db, "mistral_key_ref", key, "mistral");
+        return json({ ok: true });
+      }
+      case "status": {
+        const s = await settings(db);
+        return json({
+          ok: true,
+          pocket: !!s.pocket_key_ref,
+          notion: !!s.notion_key_ref,
+          mistral: !!s.mistral_key_ref,
+          webhookSecret: !!s.webhook_secret_ref,
+          claude: !!Deno.env.get("ANTHROPIC_API_KEY"),
+        });
+      }
+      case "simulate": {
+        const text = String(body.text ?? "").trim();
+        if (text.length < 40) return json({ ok: false, error: "Colle au moins quelques phrases." });
+        const at = typeof body.recorded_at === "string" && body.recorded_at ? new Date(body.recorded_at).toISOString() : new Date().toISOString();
+        const { data, error } = await db
+          .from("pocket_recordings")
+          .insert({ source: "test", title: String(body.title ?? "").trim() || null, recorded_at: at, transcript: text, status: "queued" })
+          .select("id")
+          .single();
+        if (error) throw error;
+        later(processQueue(db, data.id as string));
+        return json({ ok: true, id: data.id });
+      }
+      case "process": {
+        const id = String(body.id ?? "");
+        await db.from("pocket_recordings").update({ status: "queued", attempts: 0, error: null }).eq("id", id);
+        later(processQueue(db, id));
+        return json({ ok: true });
+      }
+      case "notion_search": {
+        const token = await readToken(db, (await settings(db)).notion_key_ref);
+        if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
+        return json({ ok: true, pages: await searchPages(token, String(body.query ?? "").slice(0, 200)) });
+      }
+      case "notion_page": {
+        const token = await readToken(db, (await settings(db)).notion_key_ref);
+        if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
+        return json({ ok: true, page: await getPage(token, String(body.id ?? "")) });
+      }
+      case "notion_create": {
+        const token = await readToken(db, (await settings(db)).notion_key_ref);
+        if (!token) return json({ ok: false, error: "Notion n'est pas encore connecté." });
+        const title = String(body.title ?? "").trim();
+        if (!title) return json({ ok: false, error: "Donne un nom à la page." });
+        const page = await createPage(token, String(body.parent_id ?? ""), title, [], undefined);
+        return json({ ok: true, page });
+      }
+      case "schedule_read": {
+        const s = await settings(db);
+        const media = String(body.media_type ?? "");
+        const data = String(body.data ?? "");
+        if (!/^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(media) || !data) return json({ ok: false, error: "Envoie une image (PNG, JPEG) ou un PDF." });
+        const slots = await readSchedule(await provider(db, s), { mediaType: media, data });
+        return json({ ok: true, slots });
+      }
+      default:
+        return json({ ok: false, error: "Action inconnue." }, 400);
+    }
+  } catch (e) {
+    return json({ ok: false, error: e instanceof Error ? e.message : String(e) });
+  }
+});

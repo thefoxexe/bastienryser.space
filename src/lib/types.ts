@@ -28,6 +28,8 @@ export type Business = {
   position: number;
   archived_at: string | null;
   created_at: string;
+  /** Dossier Notion où Pocket range réunions et idées (absent tant que la migration Pocket n'est pas appliquée). */
+  notion_url?: string | null;
 };
 
 export type BusinessWithLogo = Business & { logo_url: string | null };

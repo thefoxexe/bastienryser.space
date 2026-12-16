@@ -1,0 +1,103 @@
+import "server-only";
+import { createClient } from "@/lib/supabase/server";
+
+import type { PocketKind, PocketStatus } from "@/lib/pocket-shared";
+
+export { AI_MODELS, KIND_LABEL, WEEKDAYS, type PocketKind, type PocketStatus } from "@/lib/pocket-shared";
+
+export type PocketSettings = {
+  enabled: boolean;
+  pocket: boolean;
+  notion: boolean;
+  mistral: boolean;
+  webhookSecret: boolean;
+  ai_provider: "anthropic" | "mistral";
+  ai_model: string;
+  notion_inbox_page_id: string | null;
+  notion_inbox_url: string | null;
+  webhook_token: string;
+  last_polled_at: string | null;
+  last_error: string | null;
+};
+
+export type Recording = {
+  id: string;
+  source: "pocket" | "test";
+  title: string | null;
+  recorded_at: string | null;
+  duration_s: number | null;
+  kind: PocketKind | null;
+  course_id: string | null;
+  business_id: string | null;
+  status: PocketStatus;
+  classified_by: "horaire" | "ia" | "toi" | null;
+  confidence: number | null;
+  reason: string | null;
+  notion_url: string | null;
+  tasks_created: number;
+  error: string | null;
+  created_at: string;
+  result: { summary?: string } | null;
+  transcript: string | null;
+};
+
+export type Course = { id: string; name: string; notion_page_id: string | null; notion_url: string | null };
+export type Slot = { id: string; course_id: string; weekday: number; starts: string; ends: string; location: string | null };
+export type Recipe = { kind: PocketKind; label: string; instructions: string };
+
+/** Réglages, sans jamais lire une clé : seulement si elle existe. Null tant que la migration n'est pas appliquée. */
+export async function pocketSettings(): Promise<PocketSettings | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("pocket_settings").select("*").eq("id", true).maybeSingle();
+  if (error || !data) return null;
+  return {
+    enabled: data.enabled,
+    pocket: !!data.pocket_key_ref,
+    notion: !!data.notion_key_ref,
+    mistral: !!data.mistral_key_ref,
+    webhookSecret: !!data.webhook_secret_ref,
+    ai_provider: data.ai_provider,
+    ai_model: data.ai_model,
+    notion_inbox_page_id: data.notion_inbox_page_id,
+    notion_inbox_url: data.notion_inbox_url,
+    webhook_token: data.webhook_token,
+    last_polled_at: data.last_polled_at,
+    last_error: data.last_error,
+  };
+}
+
+export async function listRecordings(limit = 60): Promise<Recording[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("pocket_recordings")
+    .select("id, source, title, recorded_at, duration_s, kind, course_id, business_id, status, classified_by, confidence, reason, notion_url, tasks_created, error, created_at, result, transcript")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return (data ?? []) as Recording[];
+}
+
+export async function listCourses(): Promise<Course[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("courses").select("id, name, notion_page_id, notion_url").order("name");
+  return (data ?? []) as Course[];
+}
+
+export async function listSlots(): Promise<Slot[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("schedule_slots").select("id, course_id, weekday, starts, ends, location").order("weekday").order("starts");
+  return (data ?? []) as Slot[];
+}
+
+export async function listRecipes(): Promise<Recipe[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("pocket_recipes").select("kind, label, instructions");
+  const order: PocketKind[] = ["cours", "reunion", "idee", "autre"];
+  return ((data ?? []) as Recipe[]).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+/** Enregistrements que l'IA n'a pas su ranger (pour « Aujourd'hui »). */
+export async function recordingsToSort(): Promise<{ id: string; title: string | null; recorded_at: string | null }[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("pocket_recordings").select("id, title, recorded_at").eq("status", "needs_review").order("created_at", { ascending: false }).limit(10);
+  return error ? [] : (data ?? []);
+}
