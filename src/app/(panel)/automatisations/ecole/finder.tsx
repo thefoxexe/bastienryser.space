@@ -71,9 +71,9 @@ const viewStore = (() => {
 function FolderIcon({ large, glyph: Glyph }: { large?: boolean; glyph?: typeof BookOpen }) {
   if (!large) return <Folder className="size-4 shrink-0 fill-fill-strong text-muted" />;
   return (
-    <span className="relative grid size-14 place-items-center">
-      <Folder className="size-14 shrink-0 fill-fill-strong stroke-[1.2] text-muted" />
-      {Glyph ? <Glyph className="absolute top-[24px] size-5 stroke-[1.6] text-text" /> : null}
+    <span className="relative grid size-12 place-items-center sm:size-14 desk:size-[76px]">
+      <Folder className="size-12 shrink-0 fill-fill-strong stroke-[1.2] text-muted sm:size-14 desk:size-[76px]" />
+      {Glyph ? <Glyph className="absolute top-[20px] size-4 stroke-[1.6] text-text sm:top-[24px] sm:size-5 desk:top-[32px] desk:size-6" /> : null}
     </span>
   );
 }
@@ -82,9 +82,9 @@ function FolderIcon({ large, glyph: Glyph }: { large?: boolean; glyph?: typeof B
 function FileIcon({ name, large }: { name: string; large?: boolean }) {
   if (!large) return <span className="h-4 w-3.5 shrink-0 rounded-[2px] border border-border-strong bg-surface" />;
   return (
-    <span className="relative flex h-14 w-11 shrink-0 items-end justify-center overflow-hidden rounded-[4px] border border-border-strong bg-surface pb-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+    <span className="relative flex h-12 w-[38px] shrink-0 items-end justify-center overflow-hidden rounded-[4px] border border-border-strong bg-surface pb-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)] sm:h-14 sm:w-11 desk:h-[76px] desk:w-[60px] desk:pb-2">
       <span className="absolute right-0 top-0 size-3 rounded-bl-[3px] border-b border-l border-border-strong bg-fill" />
-      <span className="text-[9px] font-semibold tracking-wide text-muted">{ext(name) || "DOC"}</span>
+      <span className="text-[9px] font-semibold tracking-wide text-muted desk:text-[11px]">{ext(name) || "DOC"}</span>
     </span>
   );
 }
@@ -256,7 +256,12 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
     if (!el) return;
     const fit = () => {
       const top = el.getBoundingClientRect().top + window.scrollY;
-      const below = document.documentElement.scrollHeight - (top + el.offsetHeight);
+      // Marge sous la fenêtre : les espacements bas des conteneurs parents (pas la hauteur de la page, qui vaut au moins l'écran).
+      let below = 0;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        below += parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth) + parseFloat(cs.marginBottom);
+      }
       el.style.height = `${Math.max(420, window.innerHeight - top - Math.max(below, 16))}px`;
     };
     fit();
@@ -516,15 +521,15 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
               <span className="absolute -right-1 -top-1 rounded-full bg-surface">{on ? <CheckCircle2 className="size-5 fill-ink text-ink-text" /> : <Circle className="size-5 text-faint" />}</span>
             ) : null}
           </span>
-          <span className={cn("line-clamp-2 rounded-[4px] [overflow-wrap:anywhere] px-1 text-[12px] leading-tight", on && "bg-ink text-ink-text")}>{it.doc.filename}</span>
+          <span className={cn("line-clamp-2 rounded-[4px] [overflow-wrap:anywhere] px-1 text-[11px] leading-tight sm:text-[12px] desk:line-clamp-3 desk:text-[13px]", on && "bg-ink text-ink-text")}>{it.doc.filename}</span>
         </button>
       );
     }
     if (it.type === "link") {
       return (
         <a href={it.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className={cn(tile, "hover:bg-fill")}>
-          <span className="relative flex h-14 w-11 items-center justify-center rounded-[6px] border border-border-strong bg-surface text-[22px] font-semibold">N</span>
-          <span className="text-[12px] leading-tight">{it.name}</span>
+          <span className="relative flex h-12 w-[38px] items-center justify-center rounded-[6px] border border-border-strong bg-surface text-[20px] font-semibold sm:h-14 sm:w-11 sm:text-[22px] desk:h-[76px] desk:w-[60px] desk:text-[28px]">N</span>
+          <span className="text-[11px] leading-tight sm:text-[12px] desk:text-[13px]">{it.name}</span>
           <span className="inline-flex items-center gap-0.5 text-[11px] text-faint">
             Ouvrir <ExternalLink className="size-3" />
           </span>
@@ -545,16 +550,16 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
         className={cn(tile, "hover:bg-fill", over === `tile:${it.type === "action" ? it.kind : it.id}` && "bg-fill-strong")}
       >
         <FolderIcon large glyph={it.type === "action" ? EXAM_ICON[it.kind] : it.id === NORMES && !place.folder ? Scale : undefined} />
-        <span className="line-clamp-2 text-[12px] leading-tight">{it.name}</span>
+        <span className="line-clamp-2 text-[11px] leading-tight sm:text-[12px] desk:text-[13px]">{it.name}</span>
         <span className="text-[11px] text-faint">{it.detail}</span>
       </button>
     );
   };
 
   return (
-    <div ref={frame} tabIndex={0} onKeyDown={onKey} className="flex h-[calc(100dvh-260px)] min-h-[420px] overflow-hidden rounded-[18px] border border-border bg-surface outline-none sm:rounded-[22px]">
+    <div ref={frame} tabIndex={0} onKeyDown={onKey} className="flex h-[calc(100dvh-220px)] min-h-[420px] overflow-hidden rounded-[18px] border border-border bg-surface outline-none sm:rounded-[22px]">
       {/* Barre latérale : les branches, aussi cibles de dépôt. */}
-      <aside className="hidden w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-sunken p-2 sm:flex">
+      <aside className="hidden w-48 shrink-0 desk:w-60 flex-col gap-0.5 overflow-y-auto border-r border-border bg-sunken p-2 sm:flex">
         {folders.map((f, i) => (
           <div key={f.id} className="contents">
             {i === 0 ? <p className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Bibliothèque</p> : null}
@@ -588,8 +593,8 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
           </button>
           <nav className="flex min-w-0 flex-1 items-center gap-1 text-[14px]">
             {crumbs.map((c, i) => (
-              <span key={c.label + i} className={cn("flex min-w-0 items-center gap-1", i < crumbs.length - 2 && "hidden sm:flex")}>
-                {i ? <ChevronRight className={cn("size-3.5 shrink-0 text-faint", i === crumbs.length - 2 && "hidden sm:block")} /> : null}
+              <span key={c.label + i} className={cn("flex min-w-0 items-center gap-1", i < crumbs.length - 1 && "hidden", i === crumbs.length - 2 && "sm:flex", i < crumbs.length - 2 && "lg:flex")}>
+                {i ? <ChevronRight className={cn("size-3.5 shrink-0 text-faint", i < crumbs.length - 1 && "hidden", i === crumbs.length - 2 && "sm:block", i < crumbs.length - 2 && "lg:block", i === crumbs.length - 1 && crumbs.length > 1 && "hidden sm:block")} /> : null}
                 <button
                   type="button"
                   onClick={() => i < crumbs.length - 1 && go(c.place)}
@@ -601,7 +606,7 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
               </span>
             ))}
           </nav>
-          <label className="hidden items-center gap-1.5 rounded-[8px] bg-fill px-2 md:flex">
+          <label className="hidden items-center gap-1.5 rounded-[8px] bg-fill px-2 lg:flex">
             <Search className="size-3.5 text-faint" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher" className="h-8 w-36 bg-transparent text-[13px] outline-none" />
             {query ? (
@@ -613,7 +618,7 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
           <button
             type="button"
             onClick={() => setSearchOpen((o) => !o)}
-            className={cn("grid size-8 place-items-center rounded-[8px] text-muted hover:bg-fill md:hidden", searchOpen && "bg-fill text-text")}
+            className={cn("grid size-8 place-items-center rounded-[8px] text-muted hover:bg-fill lg:hidden", searchOpen && "bg-fill text-text")}
             aria-label="Rechercher"
           >
             <Search className="size-4" />
@@ -660,7 +665,7 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
         </div>
 
         {searchOpen ? (
-          <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2 lg:hidden">
             <Search className="size-4 text-faint" />
             <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un fichier" className="h-8 min-w-0 flex-1 bg-transparent text-[16px] outline-none" />
             <button
@@ -685,7 +690,7 @@ export function Finder({ branches, docs: initial, preps }: { branches: Branch[];
               {query ? "Aucun fichier ne correspond." : place.folder ? "Dossier vide. Glisse des PDF ici depuis ton ordinateur." : "Aucune branche : importe ton horaire dans l'onglet Horaire."}
             </div>
           ) : view === "icons" ? (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] content-start gap-1 p-2 sm:grid-cols-[repeat(auto-fill,minmax(112px,1fr))] sm:p-4">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] content-start gap-1 p-2 sm:grid-cols-[repeat(auto-fill,minmax(108px,1fr))] sm:p-4 desk:grid-cols-[repeat(auto-fill,minmax(136px,1fr))] desk:gap-2 desk:p-5">
               {items.map((it) => (
                 <li key={it.type === "file" ? it.doc.id : it.type === "action" ? it.kind : it.id}>{renderTile(it)}</li>
               ))}
