@@ -68,9 +68,9 @@ export default async function PocketPage() {
               <h3 className="text-[13px] font-medium text-muted">À ranger ({toSort.length})</h3>
               {toSort.map((r) => (
                 <div key={r.id} className="flex flex-col gap-3 rounded-[16px] bg-fill p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-[15px] font-medium">{r.title || "Sans titre"}</p>
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                    <div className="min-w-0 flex-1 basis-56">
+                      <p className="line-clamp-2 text-[15px] font-medium">{r.title || "Sans titre"}</p>
                       <p className="text-[12px] text-muted">
                         {when(r)}
                         {r.reason ? ` · ${r.reason}` : ""}
@@ -99,7 +99,7 @@ export default async function PocketPage() {
                   <li key={r.id} className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:gap-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-[14px] font-medium">{r.title || "Sans titre"}</p>
+                        <p className="min-w-0 text-[14px] font-medium [overflow-wrap:anywhere]">{r.title || "Sans titre"}</p>
                         <Badge tone={s.tone}>{s.label}</Badge>
                         {r.source === "test" ? <Badge>Test</Badge> : null}
                       </div>

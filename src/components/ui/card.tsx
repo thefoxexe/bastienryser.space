@@ -21,8 +21,9 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={cn("flex items-start justify-between gap-4 px-5 pt-5 sm:px-6", className)}>
-      <div className="min-w-0">
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-5 pt-5 sm:px-6", className)}>
+      {/* Sur un écran étroit, une grande action passe sous le texte au lieu de l'écraser. */}
+      <div className="min-w-0 flex-1 basis-48">
         <h2 className="text-[17px] font-semibold">{title}</h2>
         {description ? <p className="mt-0.5 text-[13px] text-muted">{description}</p> : null}
       </div>

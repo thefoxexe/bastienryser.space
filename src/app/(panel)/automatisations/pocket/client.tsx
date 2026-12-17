@@ -133,14 +133,14 @@ export function ClassifyForm({ id, kind, target, courses, businesses }: { id: st
     <form action={action} className="flex flex-col gap-2">
       <input type="hidden" name="id" value={id} />
       <div className="flex flex-col gap-2 sm:flex-row">
-        <Select name="kind" value={k} onChange={(e) => setK(e.target.value as PocketKind)} className="sm:w-36">
+        <Select name="kind" value={k} onChange={(e) => setK(e.target.value as PocketKind)} className="bg-surface sm:w-36">
           {(Object.keys(KIND_LABEL) as PocketKind[]).map((x) => (
             <option key={x} value={x}>
               {KIND_LABEL[x]}
             </option>
           ))}
         </Select>
-        <Select name="target" defaultValue={target} key={k} className="min-w-0 flex-1">
+        <Select name="target" defaultValue={target} key={k} className="min-w-0 flex-1 bg-surface">
           <option value="">{k === "cours" ? "Choisir le cours" : "Aucun business (la fiche reste dans l'app)"}</option>
           {options.map((o) => (
             <option key={o.value} value={o.value}>
