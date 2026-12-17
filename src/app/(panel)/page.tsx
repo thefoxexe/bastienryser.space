@@ -8,7 +8,9 @@ import { Page } from "@/components/shell/page";
 import { QuickReview } from "@/components/today/quick-review";
 import { TodoList } from "@/components/todo-list";
 import { Badge, Button, ButtonLink, Card, PageHeader } from "@/components/ui";
+import { ActivityCard, AutomationsCard, BusinessStrip, DayCard } from "@/components/today/dashboard";
 import { cashOverview } from "@/lib/cash";
+import { loadDashboard } from "@/lib/dashboard";
 import { listBusinesses } from "@/lib/data";
 import { formatDate, formatRelative, TIME_ZONE } from "@/lib/format";
 import { lastDays } from "@/lib/metrics";
@@ -36,25 +38,49 @@ async function signupsThisMonth() {
 export default async function TodayPage() {
   const now = new Date();
   const [today, businesses, signups] = await Promise.all([loadToday(), listBusinesses(), signupsThisMonth()]);
-  const [cash, appBiz] = await Promise.all([
+  const [cash, appBiz, dash] = await Promise.all([
     cashOverview(businesses),
     Promise.all(businesses.map(async (b) => ((await appConnector(b.id).catch(() => null)) ? b : null))).then((l) => l.find(Boolean) ?? null),
+    loadDashboard(businesses),
   ]);
   const appHref = appBiz ? `/b/${appBiz.slug}/app` : "/reglages";
   const { replies, reviews, reviewTotal, tasks, alerts } = today;
   const urgent = replies.length + reviewTotal + tasks.length + alerts.length;
   const helloRaw = new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" }).format(now);
   const hello = helloRaw.charAt(0).toUpperCase() + helloRaw.slice(1);
-  const hour = Number(new Intl.DateTimeFormat("fr-CH", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(now));
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", hourCycle: "h23" }).format(now));
   const reviewBiz = reviews[0]?.business;
+  const weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short" }).format(now)) + 1;
+  const cashBy = new Map(cash.businesses.map((b) => [b.id, b]));
+  const bizTiles = businesses.map((b) => ({
+    slug: b.slug,
+    name: b.name,
+    logoUrl: b.logo_url,
+    last30: cash.hasData ? (cashBy.get(b.id)?.last30 ?? 0) : null,
+    trend: cashBy.get(b.id)?.trend ?? [],
+    alerts: alerts.filter((a) => a.business_id === b.id).length,
+  }));
 
   return (
-    <Page className="max-w-[860px]">
+    <Page className="max-w-[1200px]">
       <PageHeader
         eyebrow={hello}
         title={hour < 18 ? "Bonjour Bastien" : "Bonsoir Bastien"}
         description={urgent ? `${urgent} chose${urgent > 1 ? "s" : ""} t'attend${urgent > 1 ? "ent" : ""} aujourd'hui.` : "Rien d'urgent. Tout est à jour."}
       />
+
+      {/* Chiffres clés seulement quand au moins une source est branchée : jamais une rangée de tuiles vides. */}
+      {cash.hasData || cash.mrr !== null || signups !== null ? (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <KpiTile label="Encaissé ce mois" amount={cash.hasData ? cash.windows.month.income : null} format={CHF} hint="tous business" empty="Aucun encaissement" href="/reglages" link="/stats/finances" trend={cash.hasData ? cash.daily90.slice(-30).map((d) => d.value) : undefined} />
+        <KpiTile label="MRR" amount={cash.mrr} format={CHF} hint="abonnements en cours" empty="Aucun abonnement suivi" href="/reglages" link="/stats/mrr" />
+        <KpiTile label="Inscriptions ce mois" value={signups === null ? null : String(signups)} hint="applications branchées" empty="Aucune application" href={appHref} link={appBiz ? appHref : undefined} />
+      </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+      <div className="flex min-w-0 flex-col gap-6">
+      <DayCard courses={dash.courses} next={dash.next} weekday={weekday} />
 
       {replies.length ? (
         <Section title="Réponses à traiter" count={replies.length}>
@@ -166,13 +192,15 @@ export default async function TodayPage() {
           </ul>
         </Section>
       ) : null}
-
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-        <KpiTile label="Encaissé ce mois" amount={cash.hasData ? cash.windows.month.income : null} format={CHF} hint="tous business" empty="Aucun encaissement" href="/reglages" link="/stats/finances" />
-        <KpiTile label="MRR" amount={cash.mrr} format={CHF} hint="abonnements en cours" empty="Aucun abonnement suivi" href="/reglages" link="/stats/mrr" />
-        <KpiTile label="Inscriptions ce mois" value={signups === null ? null : String(signups)} hint="applications branchées" empty="Aucune application" href={appHref} link={appBiz ? appHref : undefined} />
       </div>
+
+      <div className="flex min-w-0 flex-col gap-6">
+        <AutomationsCard items={dash.automations} />
+        <ActivityCard items={dash.activity} />
+      </div>
+      </div>
+
+      <BusinessStrip items={bizTiles} />
     </Page>
   );
 }
