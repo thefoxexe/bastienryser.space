@@ -80,7 +80,7 @@ export default async function TodayPage() {
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
       <div className="flex min-w-0 flex-col gap-6">
-      <DayCard courses={dash.courses} next={dash.next} weekday={weekday} />
+      <DayCard courses={dash.courses} next={dash.next} pause={dash.pause} weekday={weekday} />
 
       {replies.length ? (
         <Section title="Réponses à traiter" count={replies.length}>

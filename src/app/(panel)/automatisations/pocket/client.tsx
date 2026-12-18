@@ -7,11 +7,13 @@ import { Button, FormError, FormSuccess, Input, Select, Textarea } from "@/compo
 import { cn } from "@/components/ui/cn";
 import { AI_MODELS, KIND_LABEL, WEEKDAYS, type PocketKind } from "@/lib/pocket-shared";
 import {
+  addBreak,
   addSlot,
   analyseNotion,
   classifyRecording,
   connectKey,
   createNotionFolder,
+  deleteBreak,
   deleteCourse,
   deleteRecording,
   deleteSlot,
@@ -219,6 +221,37 @@ export function SlotForm({ courses }: { courses: string[] }) {
       <FormError message={state.error} />
       <FormSuccess message={state.message} />
     </form>
+  );
+}
+
+export function BreakForm() {
+  const [state, action, pending] = useActionState(addBreak, {});
+  return (
+    <form key={state.nonce ?? 0} action={action} className="flex flex-col gap-2">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <Input name="label" required placeholder="Nom (ex. Vacances de Noël)" maxLength={80} />
+        <label className="flex flex-col gap-1">
+          <span className="px-0.5 text-[12px] text-muted sm:hidden">Du</span>
+          <Input name="starts" type="date" required aria-label="Premier jour sans cours" />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="px-0.5 text-[12px] text-muted sm:hidden">Au (vide : jusqu&apos;à nouvel ordre)</span>
+          <Input name="ends" type="date" aria-label="Dernier jour sans cours (vide : jusqu'à nouvel ordre)" />
+        </label>
+        <Button type="submit" disabled={pending}>
+          {pending ? <Loader2 className="animate-spin" /> : <Plus />} Ajouter
+        </Button>
+      </div>
+      <FormError message={state.error} />
+    </form>
+  );
+}
+
+export function DeleteBreakButton({ id }: { id: string }) {
+  return (
+    <ActionButton run={() => deleteBreak(id)} variant="ghost" title="Retirer cette période">
+      <X />
+    </ActionButton>
   );
 }
 

@@ -5,7 +5,7 @@ import { Sparkline } from "@/components/charts/sparkline";
 import { AutomationIcon } from "@/components/shell/automation-icon";
 import { Card } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import type { ActivityItem, AutomationState, DayCourse, NextCourse } from "@/lib/dashboard";
+import type { ActivityItem, AutomationState, DayCourse, DayPause, NextCourse } from "@/lib/dashboard";
 import { formatRelative } from "@/lib/format";
 import { WEEKDAYS } from "@/lib/pocket-shared";
 
@@ -73,14 +73,25 @@ function CourseState({ c }: { c: DayCourse }) {
   return <span className={cn("mt-1 block text-[12px]", r?.status === "error" ? "text-danger" : "text-muted")}>{label}</span>;
 }
 
-export function DayCard({ courses, next, weekday }: { courses: DayCourse[]; next: NextCourse; weekday: number }) {
+const DAY_FMT = new Intl.DateTimeFormat("fr-CH", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const SHORT_FMT = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: "long", timeZone: "UTC" });
+const dayLabel = (iso: string) => DAY_FMT.format(new Date(`${iso}T12:00:00Z`));
+
+/** « lundi à 08:15 » cette semaine, « lundi 11 janvier à 08:15 » plus loin. */
+function nextLabel(n: NonNullable<NextCourse>) {
+  return `${n.soon ? WEEKDAYS[n.weekday - 1].toLowerCase() : dayLabel(n.date)} à ${n.starts}`;
+}
+
+export function DayCard({ courses, next, weekday, pause }: { courses: DayCourse[]; next: NextCourse; weekday: number; pause: DayPause }) {
   const left = courses.filter((c) => c.phase !== "past").length;
   return (
     <Panel title="Ta journée" action={<MoreLink href="/automatisations/ecole/horaire">Horaire</MoreLink>}>
       <p className="px-5 text-[13px] text-muted sm:px-6">
         {courses.length
           ? `${WEEKDAYS[weekday - 1]} · ${courses.length} cours${left && left < courses.length ? `, encore ${left}` : !left ? ", tous terminés" : ""}`
-          : `${WEEKDAYS[weekday - 1]} · pas de cours aujourd'hui`}
+          : pause
+            ? `${WEEKDAYS[weekday - 1]} · ${pause.label}${pause.ends ? ` jusqu'au ${SHORT_FMT.format(new Date(`${pause.ends}T12:00:00Z`))}` : ""}`
+            : `${WEEKDAYS[weekday - 1]} · pas de cours aujourd'hui`}
       </p>
       {courses.length ? (
         <ol className="flex flex-col px-5 pb-5 pt-4 sm:px-6">
@@ -126,17 +137,19 @@ export function DayCard({ courses, next, weekday }: { courses: DayCourse[]; next
           <p className="text-[13px] text-muted">
             {next ? (
               <>
-                Prochain cours : <span className="font-medium text-text">{next.name}</span>, {WEEKDAYS[next.weekday - 1].toLowerCase()} à {next.starts}.
+                Prochain cours : <span className="font-medium text-text">{next.name}</span>, {nextLabel(next)}.
               </>
             ) : (
-              "Ton horaire est vide : ajoute tes cours pour que Pocket et Cyberlearn travaillent autour."
+              pause
+                ? "Pas de cours prévu : Pocket ne range rien dans l'école pendant cette période."
+                : "Ton horaire est vide : ajoute tes cours pour que Pocket et Cyberlearn travaillent autour."
             )}
           </p>
         </div>
       )}
       {courses.length && next ? (
         <p className="border-t border-border px-5 py-3 text-[12px] text-muted sm:px-6">
-          Ensuite : {next.name}, {WEEKDAYS[next.weekday - 1].toLowerCase()} à {next.starts}
+          Ensuite : {next.name}, {nextLabel(next)}
         </p>
       ) : null}
     </Panel>

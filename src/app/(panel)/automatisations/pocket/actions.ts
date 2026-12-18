@@ -275,6 +275,37 @@ export async function addSlot(_prev: FormState, formData: FormData): Promise<For
   return { ok: true, nonce: Date.now(), message: folders.message, error: folders.error };
 }
 
+const breakSchema = z.object({
+  label: z.string().trim().min(1, "Donne un nom à la période (ex. Vacances de Noël).").max(80),
+  starts: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date de début invalide."),
+  ends: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date de fin invalide.")]),
+});
+
+/** Vacances ou fin de semestre : pendant ces jours, l'horaire ne déclenche rien (classement, scan Cyberlearn, relevé Pocket). */
+export async function addBreak(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = breakSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Données invalides." };
+  const d = parsed.data;
+  if (d.ends && d.ends < d.starts) return { error: "La fin doit venir après le début." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("school_breaks").insert({ label: d.label, starts: d.starts, ends: d.ends || null });
+  if (error) return { error: "Période impossible à ajouter (la migration « school_breaks » est-elle appliquée ?)." };
+  refresh();
+  revalidatePath("/");
+  return { ok: true, nonce: Date.now() };
+}
+
+export async function deleteBreak(id: string): Promise<FormState> {
+  await requireAdmin();
+  if (!uuid.safeParse(id).success) return { error: "Période inconnue." };
+  const supabase = await createClient();
+  await supabase.from("school_breaks").delete().eq("id", id);
+  refresh();
+  revalidatePath("/");
+  return { ok: true };
+}
+
 export async function deleteSlot(id: string): Promise<FormState> {
   await requireAdmin();
   if (!uuid.safeParse(id).success) return { error: "Créneau inconnu." };

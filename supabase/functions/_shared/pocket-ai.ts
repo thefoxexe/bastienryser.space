@@ -115,7 +115,7 @@ export type Context = {
   courses: string[];
 };
 
-export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null }) {
+export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null; pause?: string | null }) {
   const system = [
     "Tu ranges les enregistrements audio de Bastien (étudiant et entrepreneur en Suisse romande).",
     "Types : « cours » (un cours ou une formation), « reunion » (échange avec un client, un associé, un fournisseur), « idee » (Bastien qui parle seul d'une idée, d'un plan), « autre ».",
@@ -132,7 +132,9 @@ export function classify(p: Provider, ctx: Context, rec: { title: string | null;
     `Cours : ${ctx.courses.length ? ctx.courses.join(", ") : "(aucun)"}`,
     `Titre Pocket : ${rec.title ?? "(aucun)"}`,
     `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
-    `D'après l'horaire : ${rec.scheduled ? `cours « ${rec.scheduled} » à ce moment` : "aucun cours à ce moment"}`,
+    rec.pause
+      ? `D'après le calendrier : pas d'école ce jour-là (${rec.pause}). Un cours est très peu probable : ne réponds « cours » que si le contenu le montre sans aucun doute (un enseignant qui donne un cours).`
+      : `D'après l'horaire : ${rec.scheduled ? `cours « ${rec.scheduled} » à ce moment` : "aucun cours à ce moment"}`,
     `Contenu (début) :\n${rec.text.slice(0, 12_000)}`,
   ].join("\n\n");
   return askJson<Classification>(p, system, user, classifySchema, 1500);

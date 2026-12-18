@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui";
-import { listCourses, listSlots, pocketSettings, WEEKDAYS } from "@/lib/pocket";
-import { DeleteCourseButton, DeleteSlotButton, ScheduleImport, ScheduleNotionSync, SlotForm } from "../../pocket/client";
+import { listBreaks, listCourses, listSlots, pocketSettings, WEEKDAYS } from "@/lib/pocket";
+import { TIME_ZONE } from "@/lib/format";
+import { BreakForm, DeleteBreakButton, DeleteCourseButton, DeleteSlotButton, ScheduleImport, ScheduleNotionSync, SlotForm } from "../../pocket/client";
 import { NotInstalled } from "../../pocket/not-installed";
 
 export const metadata: Metadata = { title: "Horaire · École" };
 
 const hm = (t: string) => t.slice(0, 5);
+const longDate = (d: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: "UTC", weekday: "short", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
 
 /** « https://www.notion.so/Semestre-5-1a2b… » → « Semestre 5 ». */
 function titleFromUrl(url: string) {
@@ -19,7 +21,8 @@ function titleFromUrl(url: string) {
 export default async function SchedulePage() {
   const settings = await pocketSettings();
   if (!settings) return <NotInstalled />;
-  const [courses, slots] = await Promise.all([listCourses(), listSlots()]);
+  const [courses, slots, breaks] = await Promise.all([listCourses(), listSlots(), listBreaks()]);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(new Date());
   const name = new Map(courses.map((c) => [c.id, c.name]));
   const days = WEEKDAYS.map((label, i) => ({ label, slots: slots.filter((s) => s.weekday === i + 1) })).filter((d, i) => i < 5 || d.slots.length);
 
@@ -67,6 +70,40 @@ export default async function SchedulePage() {
         </div>
         <div className="border-t border-border p-5 sm:p-6">
           <SlotForm courses={courses.map((c) => c.name)} />
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Vacances et fin de semestre"
+          description="Les jours sans école : l'horaire ne compte pas. Un enregistrement fait pendant ces jours n'est jamais rangé tout seul dans un cours (s'il y ressemble, il t'attend dans « À ranger »), et Pocket et Cyberlearn ne sont plus relevés autour des cours. Sans date de fin : jusqu'à nouvel ordre."
+        />
+        <div className="flex flex-col gap-4 p-5 pt-4 sm:p-6 sm:pt-4">
+          {breaks.length ? (
+            <ul className="flex flex-col divide-y divide-border">
+              {breaks.map((b) => {
+                const now = b.starts <= today && (!b.ends || b.ends >= today);
+                const past = !!b.ends && b.ends < today;
+                return (
+                  <li key={b.id} className="flex items-center gap-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className={past ? "text-[14px] font-medium text-muted" : "text-[14px] font-medium"}>
+                        {b.label}
+                        {now ? <span className="ml-2 rounded-full bg-ink px-2 py-0.5 align-middle text-[11px] font-semibold text-ink-text">En ce moment</span> : null}
+                      </p>
+                      <p className="text-[12px] text-muted">
+                        {b.ends ? `Du ${longDate(b.starts)} au ${longDate(b.ends)}` : `Dès le ${longDate(b.starts)}, jusqu'à nouvel ordre`}
+                      </p>
+                    </div>
+                    <DeleteBreakButton id={b.id} />
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-muted">Aucune période : l&apos;horaire compte tous les jours.</p>
+          )}
+          <BreakForm />
         </div>
       </Card>
 

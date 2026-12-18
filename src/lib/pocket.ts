@@ -45,6 +45,8 @@ export type Recording = {
 
 export type Course = { id: string; name: string; notion_page_id: string | null; notion_url: string | null };
 export type Slot = { id: string; course_id: string; weekday: number; starts: string; ends: string; location: string | null };
+/** Période sans cours (vacances, fin de semestre) ; sans fin = jusqu'à nouvel ordre. */
+export type SchoolBreak = { id: string; label: string; starts: string; ends: string | null };
 export type Recipe = { kind: PocketKind; label: string; instructions: string };
 
 /** Réglages, sans jamais lire une clé : seulement si elle existe. Null tant que la migration n'est pas appliquée. */
@@ -90,6 +92,12 @@ export async function listSlots(): Promise<Slot[]> {
   const supabase = await createClient();
   const { data } = await supabase.from("schedule_slots").select("id, course_id, weekday, starts, ends, location").order("weekday").order("starts");
   return (data ?? []) as Slot[];
+}
+
+export async function listBreaks(): Promise<SchoolBreak[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("school_breaks").select("id, label, starts, ends").order("starts");
+  return error ? [] : ((data ?? []) as SchoolBreak[]);
 }
 
 export async function listRecipes(): Promise<Recipe[]> {

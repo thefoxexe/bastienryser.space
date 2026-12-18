@@ -23,7 +23,10 @@ export type DayCourse = {
   notionUrl: string | null;
 };
 
-export type NextCourse = { name: string; weekday: number; starts: string } | null;
+/** Le prochain cours, vacances sautées. `date` : AAAA-MM-JJ ; `soon` : dans les 7 prochains jours (le jour de la semaine suffit). */
+export type NextCourse = { name: string; weekday: number; starts: string; date: string; soon: boolean } | null;
+/** Aujourd'hui tombe dans une période sans cours. */
+export type DayPause = { label: string; ends: string | null } | null;
 
 export type AutomationState = {
   key: string;
@@ -46,7 +49,7 @@ export type ActivityItem = {
   tone: "success" | "warning" | "danger" | "neutral";
 };
 
-export type Dashboard = { courses: DayCourse[]; next: NextCourse; automations: AutomationState[]; activity: ActivityItem[] };
+export type Dashboard = { courses: DayCourse[]; next: NextCourse; pause: DayPause; automations: AutomationState[]; activity: ActivityItem[] };
 
 function zurichNow() {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
@@ -68,7 +71,7 @@ export async function loadDashboard(businesses: Business[]): Promise<Dashboard> 
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const prospecting = businesses.filter((b) => b.modules.includes("prospection"));
 
-  const [slots, courses, recs, pocket, cyber, preps, docs, prospect, sent] = await Promise.all([
+  const [slots, courses, recs, pocket, cyber, preps, docs, prospect, sent, breaks] = await Promise.all([
     supabase.from("schedule_slots").select("course_id, weekday, starts, ends, location"),
     supabase.from("courses").select("id, name, notion_url"),
     supabase
@@ -84,13 +87,18 @@ export async function loadDashboard(businesses: Business[]): Promise<Dashboard> 
     prospecting.length
       ? supabase.from("prospect_messages").select("business_id, sent_at").eq("direction", "out").eq("status", "sent").gte("sent_at", weekAgo).limit(1000)
       : Promise.resolve({ data: [] }),
+    supabase.from("school_breaks").select("label, starts, ends").order("starts"),
   ]);
 
   const courseById = new Map((courses.data ?? []).map((c) => [c.id as string, c as { id: string; name: string; notion_url: string | null }]));
   const bizById = new Map(businesses.map((b) => [b.id, b]));
 
   // --- La journée --------------------------------------------------------------------------------
-  const todays = (slots.data ?? [])
+  // Vacances, fin de semestre : l'horaire ne compte pas ces jours-là.
+  const pauses = ((breaks.error ? [] : breaks.data) ?? []) as { label: string; starts: string; ends: string | null }[];
+  const pauseOn = (day: string) => pauses.find((b) => b.starts <= day && (!b.ends || b.ends >= day)) ?? null;
+  const today = pauseOn(now.day);
+  const todays = (today ? [] : (slots.data ?? []))
     .filter((s) => s.weekday === now.weekday && courseById.has(s.course_id))
     .sort((a, b) => toMin(a.starts) - toMin(b.starts));
   const todayRecs = (recs.data ?? []).filter((r) => zurichDay(r.recorded_at ?? r.created_at) === now.day);
@@ -118,13 +126,16 @@ export async function loadDashboard(businesses: Business[]): Promise<Dashboard> 
       notionUrl: c.notion_url,
     };
   });
-  // Pas de cours (ou plus de cours) aujourd'hui : le prochain de la semaine.
+  // Pas de cours (ou plus de cours) aujourd'hui : le prochain, en sautant les jours sans école (jusqu'à 4 mois).
   let next: NextCourse = null;
   if (!dayCourses.some((c) => c.phase === "now" || c.phase === "next") && slots.data?.length) {
-    for (let i = 1; i <= 7 && !next; i++) {
+    const base = new Date(`${now.day}T12:00:00Z`);
+    for (let i = 1; i <= 120 && !next; i++) {
+      const date = new Date(base.getTime() + i * 86400e3).toISOString().slice(0, 10);
+      if (pauseOn(date)) continue;
       const wd = ((now.weekday - 1 + i) % 7) + 1;
       const first = (slots.data ?? []).filter((s) => s.weekday === wd && courseById.has(s.course_id)).sort((a, b) => toMin(a.starts) - toMin(b.starts))[0];
-      if (first) next = { name: courseById.get(first.course_id)!.name, weekday: wd, starts: hhmm(first.starts) };
+      if (first) next = { name: courseById.get(first.course_id)!.name, weekday: wd, starts: hhmm(first.starts), date, soon: i < 7 };
     }
   }
 
@@ -228,5 +239,5 @@ export async function loadDashboard(businesses: Business[]): Promise<Dashboard> 
   }
   activity.sort((a, b) => b.at.localeCompare(a.at));
 
-  return { courses: dayCourses, next, automations, activity: activity.slice(0, 8) };
+  return { courses: dayCourses, next, pause: today ? { label: today.label, ends: today.ends } : null, automations, activity: activity.slice(0, 8) };
 }

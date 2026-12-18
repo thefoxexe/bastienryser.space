@@ -135,6 +135,20 @@ const toMin = (t: string) => {
   return h * 60 + (m || 0);
 };
 
+const zurichDate = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+
+/**
+ * La période sans cours (vacances, fin de semestre) qui contient ce jour, s'il y en a une : l'horaire ne compte pas.
+ * Table absente (migration pas appliquée) : comme s'il n'y en avait pas.
+ */
+async function breakOn(db: SupabaseClient, iso: string | null): Promise<string | null> {
+  if (!iso) return null;
+  const day = zurichDate(iso);
+  const { data, error } = await db.from("school_breaks").select("label").lte("starts", day).or(`ends.is.null,ends.gte.${day}`).limit(1);
+  if (error) return null;
+  return (data?.[0]?.label as string | undefined) ?? null;
+}
+
 /**
  * Le cours dont le créneau contient le DÉBUT de l'enregistrement : de 10 minutes avant le début du cours jusqu'à sa fin.
  * Un enregistrement lancé après la fin d'un cours n'est plus ce cours. Si deux créneaux se touchent,
@@ -198,9 +212,11 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   let { kind, course_id: courseId, business_id: businessId, classified_by: by } = row;
   let title = row.title;
   if (!kind) {
-    const slot = await slotCourse(db, row.recorded_at);
+    // Vacances ou semestre fini : l'horaire ne compte pas, et un « cours » t'attend dans « À ranger ».
+    const pause = await breakOn(db, row.recorded_at);
+    const slot = pause ? null : await slotCourse(db, row.recorded_at);
     const slotName = slot ? (ctx.courses.find((n) => ctx.byCourse.get(n.toLowerCase()) === slot) ?? null) : null;
-    const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text, scheduled: slotName });
+    const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text, scheduled: slotName, pause });
     const aiCourse = c.course ? (ctx.byCourse.get(c.course.toLowerCase()) ?? null) : null;
     title = title ?? c.title;
     let review: string | null = null;
@@ -221,7 +237,9 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
         by = "horaire";
       }
     } else if (c.kind === "cours") {
-      review = `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais aucun créneau de l'horaire à cette heure.`;
+      review = pause
+        ? `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais tu n'as pas cours ce jour-là (${pause}).`
+        : `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais aucun créneau de l'horaire à cette heure.`;
     } else if (c.confidence < 0.6) {
       review = "je ne sais pas où le ranger.";
     }
@@ -549,6 +567,7 @@ async function school(db: SupabaseClient, s: Settings, opts: { list?: boolean; s
 
 /** Les cours en train de se dérouler, passé leur moitié : leur branche est regardée une fois par séance. */
 async function midCourseScan(db: SupabaseClient, token: string) {
+  if (await breakOn(db, new Date().toISOString())) return 0;
   const { weekday, minutes } = zurichParts(new Date().toISOString());
   const { data } = await db.from("schedule_slots").select("course_id, starts, ends").eq("weekday", weekday);
   let found = 0;
@@ -635,6 +654,7 @@ async function processExam(db: SupabaseClient, id: string) {
  * de la séance arrive chez Pocket. En dehors, rien n'est relevé tout seul : « Lancer maintenant » s'en charge.
  */
 async function afterCourse(db: SupabaseClient) {
+  if (await breakOn(db, new Date().toISOString())) return false;
   const { weekday, minutes } = zurichParts(new Date().toISOString());
   const { data } = await db.from("schedule_slots").select("ends").eq("weekday", weekday);
   return (data ?? []).some((x) => minutes >= toMin(x.ends as string) && minutes <= toMin(x.ends as string) + 120);
