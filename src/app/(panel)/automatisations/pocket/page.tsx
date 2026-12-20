@@ -46,7 +46,7 @@ export default async function PocketPage() {
           description={
             ready
               ? settings.enabled
-                ? `Relevé tout seul après chaque cours de ton horaire ; le reste avec « Lancer maintenant »${settings.last_polled_at ? `, dernier passage ${new Date(settings.last_polled_at).toLocaleTimeString("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" })}` : ""}. Chaque enregistrement devient une fiche dans Notion.`
+                ? `Relevé tout seul après chaque cours de ton horaire, et une fois par heure pour le reste${settings.last_polled_at ? `, dernier passage ${new Date(settings.last_polled_at).toLocaleTimeString("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" })}` : ""}. Les cours deviennent une fiche dans Notion ; le reste est rangé par business et par sujet, avec sa fiche ici.`
                 : "Relevé automatique en pause (Réglages)."
               : "Il manque des clés : connecte Pocket et Notion dans les réglages."
           }
@@ -70,7 +70,9 @@ export default async function PocketPage() {
                 <div key={r.id} className="flex flex-col gap-3 rounded-[16px] bg-fill p-4">
                   <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                     <div className="min-w-0 flex-1 basis-56">
-                      <p className="line-clamp-2 text-[15px] font-medium">{r.title || "Sans titre"}</p>
+                      <Link href={`/automatisations/pocket/${r.id}`} className="line-clamp-2 text-[15px] font-medium hover:underline">
+                        {r.title || "Sans titre"}
+                      </Link>
                       <p className="text-[12px] text-muted">
                         {when(r)}
                         {r.reason ? ` · ${r.reason}` : ""}
@@ -93,13 +95,15 @@ export default async function PocketPage() {
           {rest.length ? (
             <ul className="flex flex-col divide-y divide-border">
               {rest.map((r) => {
-                const s = r.status === "done" && !r.notion_url ? { label: "Gardé dans l'app", tone: "neutral" as const } : STATUS[r.status];
+                const s = r.status === "done" && !r.notion_url ? { label: "Fiche dans l'app", tone: "neutral" as const } : STATUS[r.status];
                 const where = r.course_id ? courseName.get(r.course_id) : r.business_id ? bizName.get(r.business_id) : null;
                 return (
                   <li key={r.id} className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:gap-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="min-w-0 text-[14px] font-medium [overflow-wrap:anywhere]">{r.title || "Sans titre"}</p>
+                        <Link href={`/automatisations/pocket/${r.id}`} className="min-w-0 text-[14px] font-medium [overflow-wrap:anywhere] hover:underline">
+                          {r.title || "Sans titre"}
+                        </Link>
                         <Badge tone={s.tone}>{s.label}</Badge>
                         {r.source === "test" ? <Badge>Test</Badge> : null}
                       </div>
@@ -108,11 +112,12 @@ export default async function PocketPage() {
                         {r.duration_s ? ` · ${Math.round(r.duration_s / 60)} min` : ""}
                         {r.kind ? ` · ${KIND_LABEL[r.kind]}` : ""}
                         {where ? ` · ${where}` : ""}
+                        {r.topic ? ` · ${r.topic}` : ""}
                         {r.classified_by ? ` (${BY[r.classified_by]})` : ""}
                         {r.tasks_created ? ` · ${r.tasks_created} tâche${r.tasks_created > 1 ? "s" : ""} créée${r.tasks_created > 1 ? "s" : ""}` : ""}
                       </p>
                       {r.error ? <p className="text-[12px] text-danger">{r.error}</p> : null}
-                      {r.result?.summary ? <p className="mt-1 line-clamp-2 text-[13px] text-muted">{r.result.summary}</p> : null}
+                      {r.result?.summary ? <p className="mt-1 line-clamp-2 text-[13px] text-muted">{r.result.summary.replace(/\*\*/g, "")}</p> : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {r.notion_url ? (

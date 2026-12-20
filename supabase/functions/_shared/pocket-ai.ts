@@ -94,16 +94,17 @@ export async function mistralTest(key: string) {
 // --- Classement --------------------------------------------------------------------------------
 
 export type Kind = "cours" | "reunion" | "idee" | "autre";
-export type Classification = { kind: Kind; business: string; course: string; confidence: number; reason: string; title: string };
+export type Classification = { kind: Kind; business: string; course: string; topic: string; confidence: number; reason: string; title: string };
 
 const classifySchema = {
   type: "object",
   additionalProperties: false,
-  required: ["kind", "business", "course", "confidence", "reason", "title"],
+  required: ["kind", "business", "course", "topic", "confidence", "reason", "title"],
   properties: {
     kind: { type: "string", enum: ["cours", "reunion", "idee", "autre"] },
     business: { type: "string", description: "Identifiant (slug) du business concerné, ou chaîne vide." },
     course: { type: "string", description: "Nom exact du cours concerné, ou chaîne vide." },
+    topic: { type: "string", description: "Le sujet en 1 à 3 mots, avec une majuscule (ex. « Prospection », « Site client », « Finances perso », « Sport »)." },
     confidence: { type: "number", description: "Certitude de 0 à 1." },
     reason: { type: "string", description: "Pourquoi, en une phrase." },
     title: { type: "string", description: "Titre court et parlant pour la fiche (sans date)." },
@@ -113,6 +114,8 @@ const classifySchema = {
 export type Context = {
   businesses: { slug: string; name: string; description: string | null; websites: string[]; projects: string[] }[];
   courses: string[];
+  /** Sujets déjà employés, pour ne pas en inventer un nouveau à chaque fois. */
+  topics?: string[];
 };
 
 export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null; pause?: string | null }) {
@@ -121,7 +124,8 @@ export function classify(p: Provider, ctx: Context, rec: { title: string | null;
     "Types : « cours » (un cours ou une formation), « reunion » (échange avec un client, un associé, un fournisseur), « idee » (Bastien qui parle seul d'une idée, d'un plan), « autre ».",
     "Business : uniquement si l'enregistrement concerne clairement l'un d'eux (indice : le sujet, le client, les mots-clés, les projets en cours). Un site web pour un client relève de l'agence web.",
     "Cours : uniquement un nom de la liste, s'il correspond clairement.",
-    "Confiance basse (< 0.6) quand tu hésites : Bastien choisira lui-même.",
+    "Sujet : de quoi ça parle vraiment, en 1 à 3 mots, toujours rempli (même sans business) ; réutilise un sujet déjà employé s'il convient.",
+    "Confiance basse (< 0.6) quand tu hésites.",
     "Si l'horaire indique un cours à ce moment, vérifie d'après le contenu que c'est bien ce cours (enseignant, matière, notions). Un appel, une discussion privée ou une idée enregistrés pendant ce créneau ne sont pas un cours : donne alors le vrai type.",
   ].join("\n");
   const list = ctx.businesses
@@ -130,13 +134,16 @@ export function classify(p: Provider, ctx: Context, rec: { title: string | null;
   const user = [
     `Business :\n${list || "(aucun)"}`,
     `Cours : ${ctx.courses.length ? ctx.courses.join(", ") : "(aucun)"}`,
+    ctx.topics?.length ? `Sujets déjà employés : ${ctx.topics.join(", ")}` : "",
     `Titre Pocket : ${rec.title ?? "(aucun)"}`,
     `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
     rec.pause
       ? `D'après le calendrier : pas d'école ce jour-là (${rec.pause}). Un cours est très peu probable : ne réponds « cours » que si le contenu le montre sans aucun doute (un enseignant qui donne un cours).`
       : `D'après l'horaire : ${rec.scheduled ? `cours « ${rec.scheduled} » à ce moment` : "aucun cours à ce moment"}`,
     `Contenu (début) :\n${rec.text.slice(0, 12_000)}`,
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   return askJson<Classification>(p, system, user, classifySchema, 1500);
 }
 
@@ -223,7 +230,7 @@ export function writeSheet(
 ) {
   const supports = rec.supports ?? [];
   const system = [
-    "Tu écris des fiches en français (Suisse romande), claires, bien structurées, agréables à relire dans Notion.",
+    "Tu écris des fiches en français (Suisse romande), claires, bien structurées, agréables à relire.",
     "Phrases courtes, pas de remplissage. Mets en **gras** les mots essentiels. N'invente jamais rien qui ne soit pas dans l'enregistrement.",
     "Le texte vient d'une transcription automatique : corrige les mots mal transcrits quand le sens est évident.",
     supports.length

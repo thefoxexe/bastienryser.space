@@ -1,4 +1,4 @@
-// Pocket → classement → fiche → Notion.
+// Pocket → classement → fiche → Notion pour les cours, l'app pour tout le reste (rangé par business et par sujet).
 // - pg_cron (toutes les 15 minutes) : nouveaux enregistrements chez Pocket, puis traitement de la file.
 // - Webhook Pocket (?hook=<jeton>, signature X-HeyPocket-Signature vérifiée) : traitement dès que la transcription est prête.
 // - Admin (panel) : connexion des clés (testées puis rangées dans Vault), lancer maintenant, simuler un enregistrement,
@@ -51,6 +51,7 @@ type Row = {
   course_id: string | null;
   business_id: string | null;
   classified_by: "horaire" | "ia" | "toi" | null;
+  topic: string | null;
   attempts: number;
 };
 
@@ -164,10 +165,11 @@ async function slotCourse(db: SupabaseClient, startedAt: string | null) {
 }
 
 async function context(db: SupabaseClient): Promise<Context & { bySlug: Map<string, string>; byCourse: Map<string, string> }> {
-  const [{ data: biz }, { data: projects }, { data: courses }] = await Promise.all([
+  const [{ data: biz }, { data: projects }, { data: courses }, { data: used }] = await Promise.all([
     db.from("businesses").select("id, slug, name, description, websites").is("archived_at", null),
     db.from("projects").select("business_id, name, status").neq("status", "done"),
     db.from("courses").select("id, name"),
+    db.from("pocket_recordings").select("topic").not("topic", "is", null).neq("kind", "cours").order("created_at", { ascending: false }).limit(200),
   ]);
   return {
     businesses: (biz ?? []).map((b) => ({
@@ -178,6 +180,7 @@ async function context(db: SupabaseClient): Promise<Context & { bySlug: Map<stri
       projects: (projects ?? []).filter((p) => p.business_id === b.id).map((p) => p.name as string).slice(0, 15),
     })),
     courses: (courses ?? []).map((c) => c.name as string),
+    topics: [...new Set((used ?? []).map((u) => u.topic as string))].slice(0, 40),
     bySlug: new Map((biz ?? []).map((b) => [b.slug as string, b.id as string])),
     byCourse: new Map((courses ?? []).map((c) => [(c.name as string).toLowerCase(), c.id as string])),
   };
@@ -211,6 +214,7 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   //    Tout ce qui touche à l'école sans coller à l'horaire t'attend dans « À ranger » (avec une notification).
   let { kind, course_id: courseId, business_id: businessId, classified_by: by } = row;
   let title = row.title;
+  let topic = row.topic;
   if (!kind) {
     // Vacances ou semestre fini : l'horaire ne compte pas, et un « cours » t'attend dans « À ranger ».
     const pause = await breakOn(db, row.recorded_at);
@@ -229,7 +233,7 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
       } else if (c.kind === "cours") {
         review = `enregistré pendant ${slotName ?? "un cours"}, mais ça ressemble à ${c.course}.`;
       } else if (c.confidence >= 0.6) {
-        review = `enregistré pendant ${slotName ?? "un cours"}, mais ce n'est pas un cours (${c.reason}).`;
+        // Un appel, une réunion, une idée pendant le créneau : rangé d'après le contenu, fiche dans l'app.
       } else {
         // L'IA n'est pas sûre que ce ne soit pas le cours : l'horaire l'emporte.
         kind = "cours";
@@ -240,16 +244,16 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
       review = pause
         ? `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais tu n'as pas cours ce jour-là (${pause}).`
         : `ça ressemble à un cours${c.course ? ` (${c.course})` : ""}, mais aucun créneau de l'horaire à cette heure.`;
-    } else if (c.confidence < 0.6) {
-      review = "je ne sais pas où le ranger.";
     }
+    // Tout le reste (réunion, idée, note) est rangé d'office par sujet ; le business seulement si l'IA en est sûre.
     if (!review) {
       if (by !== "horaire") {
         kind = c.kind;
-        businessId = c.business ? (ctx.bySlug.get(c.business) ?? null) : null;
+        businessId = c.business && c.confidence >= 0.6 ? (ctx.bySlug.get(c.business) ?? null) : null;
         by = "ia";
       }
     }
+    topic = kind === "cours" ? null : c.topic.trim().slice(0, 40) || null;
     await db
       .from("pocket_recordings")
       .update({
@@ -260,6 +264,7 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
         classified_by: review ? null : by,
         confidence: c.confidence,
         reason: review ?? c.reason,
+        topic,
         title,
         updated_at: new Date().toISOString(),
       })
@@ -278,10 +283,12 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
     courseId ? db.from("courses").select("name, notion_page_id").eq("id", courseId).maybeSingle() : Promise.resolve({ data: null }),
     businessId ? db.from("businesses").select("name, notion_page_id").eq("id", businessId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const where = course ? `Cours de ${course.name}` : biz ? biz.name : LABEL[kind];
-  const target = (course?.notion_page_id as string | null) ?? (biz?.notion_page_id as string | null) ?? null;
-  const token = await readToken(db, s.notion_key_ref);
-  // Pas de dossier Notion : ça attend dans l'app, sauf si c'est toi qui as choisi (la fiche reste alors dans l'app).
+  const where = course ? `Cours de ${course.name}` : biz ? `${biz.name}${topic ? ` · ${topic}` : ""}` : (topic ?? LABEL[kind]);
+  // Seuls les cours vont dans Notion ; le reste (business, idées, notes) reste dans l'app.
+  const school = kind === "cours";
+  const target = school ? ((course?.notion_page_id as string | null) ?? null) : null;
+  const token = school ? await readToken(db, s.notion_key_ref) : null;
+  // Un cours sans dossier Notion : ça attend dans l'app, sauf si c'est toi qui as choisi (la fiche reste alors dans l'app).
   if (token && !target && by !== "toi") {
     const why = "pas de dossier Notion pour ça : choisis où le ranger.";
     await db.from("pocket_recordings").update({ status: "needs_review", kind: null, course_id: courseId, business_id: businessId, classified_by: null, reason: why, title, updated_at: new Date().toISOString() }).eq("id", row.id);
@@ -348,6 +355,7 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
       notion_page_id: notion?.id ?? null,
       notion_url: notion?.url ?? null,
       tasks_created: tasks,
+      topic: school ? null : topic,
       error: token && !target ? "Pas encore de dossier Notion pour ça : relie la page du semestre (onglet Notion), puis « Refaire »." : null,
       processed_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -355,8 +363,8 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
     .eq("id", row.id);
   await sendAll(db, {
     title: `Pocket · ${LABEL[kind]}`,
-    body: `${sheet.title} : ${notion ? `rangé dans ${where}` : "fiche prête dans le panel"}${tasks ? `, ${tasks} tâche${tasks > 1 ? "s" : ""} ajoutée${tasks > 1 ? "s" : ""}` : ""}.`,
-    url: notion?.url ?? "/automatisations/pocket",
+    body: `${sheet.title} : ${notion ? `rangé dans ${where}` : `fiche prête dans l'app${!school && (biz || topic) ? ` (${biz?.name ?? topic})` : ""}`}${tasks ? `, ${tasks} tâche${tasks > 1 ? "s" : ""} ajoutée${tasks > 1 ? "s" : ""}` : ""}.`,
+    url: notion?.url ?? `/automatisations/pocket/${row.id}`,
     tag: `pocket-${row.id}`,
   }).catch(() => {});
 }
@@ -651,7 +659,8 @@ async function processExam(db: SupabaseClient, id: string) {
 
 /**
  * Juste après un cours de l'horaire (de la fin du cours à 2 heures après) : c'est là que la retranscription
- * de la séance arrive chez Pocket. En dehors, rien n'est relevé tout seul : « Lancer maintenant » s'en charge.
+ * de la séance arrive chez Pocket. En dehors (et pendant les vacances), un passage par heure suffit pour le reste
+ * (réunions, idées) ; le webhook, lui, les amène tout de suite.
  */
 async function afterCourse(db: SupabaseClient) {
   if (await breakOn(db, new Date().toISOString())) return false;
@@ -666,7 +675,8 @@ async function run(db: SupabaseClient, force = false) {
     if (!s.enabled && !force) return;
     let polled = { polled: false, found: 0 };
     try {
-      if (force || (await afterCourse(db))) polled = await poll(db, s);
+      const hourly = zurichParts(new Date().toISOString()).minutes % 60 < 15;
+      if (force || hourly || (await afterCourse(db))) polled = await poll(db, s);
     } catch (e) {
       await db.from("pocket_settings").update({ last_error: e instanceof Error ? e.message : String(e) }).eq("id", true);
     }

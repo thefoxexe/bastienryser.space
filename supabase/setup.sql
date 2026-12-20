@@ -2326,6 +2326,15 @@ create policy school_breaks_admin_all on public.school_breaks for all to authent
   using ((select public.is_admin())) with check ((select public.is_admin()));
 
 -- ===========================================================================
+-- 20261025005100_pocket_topics.sql
+-- ===========================================================================
+-- Pocket : le sujet d'un enregistrement qui n'est pas un cours (« Prospection », « Finances perso »…).
+-- Ces fiches restent dans l'app (plus de page Notion), rangées par business et par sujet.
+alter table public.pocket_recordings add column if not exists topic text check (topic is null or char_length(topic) <= 40);
+create index if not exists pocket_recordings_topic_idx on public.pocket_recordings (topic) where topic is not null;
+create index if not exists pocket_recordings_business_idx on public.pocket_recordings (business_id, created_at desc) where business_id is not null;
+
+-- ===========================================================================
 -- Configuration du projet
 -- ===========================================================================
 
@@ -2383,7 +2392,8 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261025004700', 'pocket_branches_summary'),
   ('20261025004800', 'school'),
   ('20261025004900', 'exam_docs'),
-  ('20261025005000', 'school_breaks')
+  ('20261025005000', 'school_breaks'),
+  ('20261025005100', 'pocket_topics')
 on conflict do nothing;
 
 -- Adresse du projet, lue par pg_cron pour appeler les Edge Functions (pas un secret).

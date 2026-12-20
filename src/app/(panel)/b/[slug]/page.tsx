@@ -17,6 +17,21 @@ import { AppSummary } from "@/components/app-summary";
 import { SearchMapCard } from "@/components/search-map/cards";
 import { businessWorld } from "@/lib/web-world";
 import { ProspectionResults } from "@/components/prospection-results";
+import { RecordingList } from "@/components/pocket/sheet";
+import { listBusinessRecordings, type Recording } from "@/lib/pocket";
+
+/** Les fiches Pocket de ce business (réunions, idées, notes), lues dans l'app. */
+function Recordings({ items }: { items: Recording[] }) {
+  if (!items.length) return null;
+  return (
+    <Card>
+      <CardHeader title="Enregistrements" description="Réunions, idées et notes du Pocket rangées ici." action={<ButtonLink href="/automatisations/pocket" variant="ghost" size="sm">Tout voir</ButtonLink>} />
+      <div className="px-5 pb-4 pt-2 sm:px-6">
+        <RecordingList items={items} />
+      </div>
+    </Card>
+  );
+}
 
 export async function generateMetadata({ params }: PageProps<"/b/[slug]">): Promise<Metadata> {
   const { slug } = await params;
@@ -29,12 +44,14 @@ export default async function BusinessOverview({ params, searchParams }: PagePro
   const period = periodFrom((await searchParams).periode, 30);
   const business = await getBusiness(slug);
   const social = business.modules.includes("social");
+  const recordings = await listBusinessRecordings(business.id);
 
   // Business de veille seule (Golden Bulls) : revenus Whop et statistiques de veille, sans le tableau de bord général.
   if (business.modules.includes("veille") && !social && !business.modules.includes("data")) {
     return (
       <Page>
         <VeilleOverview business={business} />
+        <Recordings items={recordings} />
       </Page>
     );
   }
@@ -71,6 +88,7 @@ export default async function BusinessOverview({ params, searchParams }: PagePro
           showBusiness={false}
         />
       ) : null}
+      <Recordings items={recordings} />
 
       {social ? (
         <>

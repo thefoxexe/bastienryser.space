@@ -39,9 +39,26 @@ export type Recording = {
   tasks_created: number;
   error: string | null;
   created_at: string;
-  result: { summary?: string } | null;
+  result: Partial<PocketSheet> | null;
   transcript: string | null;
+  /** Sujet d'un enregistrement hors cours (« Prospection », « Finances perso »…). */
+  topic: string | null;
 };
+
+/** La fiche écrite par l'IA (même forme que dans la fonction Pocket). */
+export type PocketSheet = {
+  title: string;
+  summary: string;
+  sections: { heading: string; points: string[] }[];
+  terms: { term: string; definition: string }[];
+  diagram: string;
+  questions: string[];
+  decisions: string[];
+  tasks: { title: string; due: string }[];
+};
+
+const RECORDING_FIELDS =
+  "id, source, title, recorded_at, duration_s, kind, course_id, business_id, status, classified_by, confidence, reason, notion_url, tasks_created, error, created_at, result, transcript, topic";
 
 export type Course = { id: string; name: string; notion_page_id: string | null; notion_url: string | null };
 export type Slot = { id: string; course_id: string; weekday: number; starts: string; ends: string; location: string | null };
@@ -76,10 +93,29 @@ export async function listRecordings(limit = 60): Promise<Recording[]> {
   const supabase = await createClient();
   const { data } = await supabase
     .from("pocket_recordings")
-    .select("id, source, title, recorded_at, duration_s, kind, course_id, business_id, status, classified_by, confidence, reason, notion_url, tasks_created, error, created_at, result, transcript")
+    .select(RECORDING_FIELDS)
     .order("created_at", { ascending: false })
     .limit(limit);
   return (data ?? []) as Recording[];
+}
+
+export async function getRecording(id: string): Promise<Recording | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("pocket_recordings").select(RECORDING_FIELDS).eq("id", id).maybeSingle();
+  return (data as Recording | null) ?? null;
+}
+
+/** Les fiches d'un business (réunions, idées, notes), les plus récentes d'abord. */
+export async function listBusinessRecordings(businessId: string, limit = 6): Promise<Recording[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("pocket_recordings")
+    .select(RECORDING_FIELDS)
+    .eq("business_id", businessId)
+    .eq("status", "done")
+    .order("recorded_at", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  return error ? [] : ((data ?? []) as Recording[]);
 }
 
 export async function listCourses(): Promise<Course[]> {

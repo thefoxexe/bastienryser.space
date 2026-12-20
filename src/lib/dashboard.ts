@@ -194,9 +194,9 @@ export async function loadDashboard(businesses: Business[]): Promise<Dashboard> 
       id: `rec-${r.id}`,
       at: r.recorded_at ?? r.created_at,
       kind: "recording",
-      title: done ? (r.notion_url ? "Fiche Pocket dans Notion" : "Enregistrement traité") : r.status === "error" ? "Enregistrement en erreur" : "Enregistrement à ranger",
+      title: done ? (r.notion_url ? "Fiche Pocket dans Notion" : "Fiche Pocket dans l'app") : r.status === "error" ? "Enregistrement en erreur" : "Enregistrement à ranger",
       detail: [title, where && !title.toLowerCase().includes(where.toLowerCase()) ? where : null].filter(Boolean).join(" · "),
-      href: done && r.notion_url ? r.notion_url : "/automatisations/pocket",
+      href: done && r.notion_url ? r.notion_url : `/automatisations/pocket/${r.id}`,
       external: !!(done && r.notion_url),
       tone: done ? "success" : r.status === "error" ? "danger" : "warning",
     });
