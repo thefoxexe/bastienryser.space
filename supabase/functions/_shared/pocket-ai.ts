@@ -118,7 +118,7 @@ export type Context = {
   topics?: string[];
 };
 
-export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null; pause?: string | null }) {
+export function classify(p: Provider, ctx: Context, rec: { title: string | null; recordedAt: string | null; text: string; scheduled?: string | null; pause?: string | null; note?: boolean }) {
   const system = [
     "Tu ranges les enregistrements audio de Bastien (étudiant et entrepreneur en Suisse romande).",
     "Types : « cours » (un cours ou une formation), « reunion » (échange avec un client, un associé, un fournisseur), « idee » (Bastien qui parle seul d'une idée, d'un plan), « autre ».",
@@ -137,7 +137,9 @@ export function classify(p: Provider, ctx: Context, rec: { title: string | null;
     ctx.topics?.length ? `Sujets déjà employés : ${ctx.topics.join(", ")}` : "",
     `Titre Pocket : ${rec.title ?? "(aucun)"}`,
     `Enregistré le : ${rec.recordedAt ?? "inconnu"}`,
-    rec.pause
+    rec.note
+      ? "C'est une note écrite par Bastien (idée, tâche, rappel), pas un enregistrement : ce n'est jamais un cours."
+      : rec.pause
       ? `D'après le calendrier : pas d'école ce jour-là (${rec.pause}). Un cours est très peu probable : ne réponds « cours » que si le contenu le montre sans aucun doute (un enseignant qui donne un cours).`
       : `D'après l'horaire : ${rec.scheduled ? `cours « ${rec.scheduled} » à ce moment` : "aucun cours à ce moment"}`,
     `Contenu (début) :\n${rec.text.slice(0, 12_000)}`,
@@ -252,6 +254,59 @@ export function writeSheet(
     .filter(Boolean)
     .join("\n\n");
   return askJson<Sheet>(p, system, user, sheetSchema, 16_000);
+}
+
+// --- Cartes de révision -----------------------------------------------------------------------
+
+export type CardDraft = { front: string; back: string };
+
+const cardsSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["cards"],
+  properties: {
+    cards: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["front", "back"],
+        properties: {
+          front: { type: "string", description: "La question, courte et précise." },
+          back: { type: "string", description: "La réponse attendue, en 1 à 4 phrases (formule, valeur, unité si besoin)." },
+        },
+      },
+    },
+  },
+};
+
+/** Questions d'examen avec leur réponse, tirées des fiches d'un cours (rien d'inventé). */
+export function writeCards(p: Provider, course: string, sheets: { date: string; sheet: Sheet }[], avoid: string[]) {
+  const system = [
+    "Tu prépares des cartes de révision pour Bastien, étudiant ingénieur en génie civil (HEPIA), en français.",
+    "Une carte = une question d'examen probable au recto, la réponse exacte au verso. Uniquement d'après les fiches reçues : n'invente rien.",
+    "Couvre toutes les notions importantes : définitions, formules (avec les variables et unités), ordres de grandeur, méthodes, pièges.",
+    "Réponses courtes et justes. 15 à 40 cartes. Ne répète pas une question déjà existante.",
+  ].join("\n");
+  const user = [
+    `Cours : ${course}`,
+    avoid.length ? `Questions déjà existantes :\n${avoid.slice(0, 200).map((q) => `- ${q}`).join("\n")}` : "",
+    ...sheets.map(({ date, sheet }) =>
+      [
+        `--- Séance du ${date} : ${sheet.title}`,
+        sheet.summary,
+        ...sheet.sections.map((x) => `${x.heading}\n${x.points.map((pt) => `- ${pt}`).join("\n")}`),
+        sheet.terms.length ? `Définitions :\n${sheet.terms.map((t) => `- ${t.term} : ${t.definition}`).join("\n")}` : "",
+        sheet.questions.length ? `Questions de révision :\n${sheet.questions.map((q) => `- ${q}`).join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 300_000);
+  return askJson<{ cards: CardDraft[] }>(p, system, user, cardsSchema, 12_000);
 }
 
 // --- Préparer un examen ------------------------------------------------------------------------

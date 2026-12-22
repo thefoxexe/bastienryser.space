@@ -12,7 +12,7 @@ import { bullet, callout, code, createPage, divider, equation, getPage, h2, long
 import { MoodleError, parseMoodleToken, siteInfo } from "../_shared/moodle.ts";
 import { allSupports, cyberlearnList, downloadPending, normsFor, scanBranch, supportsFor } from "../_shared/school.ts";
 import { getRecording, listRecordings, pocketTest, verifyPocketSignature, webhookRecordingId, type PocketRecording } from "../_shared/pocket-api.ts";
-import { classify, type Context, type ExamKind, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, type Support, writeCourseSummary, writeExam, writeSheet } from "../_shared/pocket-ai.ts";
+import { classify, type Context, type ExamKind, type Kind, MODELS, mistralTest, type Provider, readSchedule, type Sheet, type Support, writeCards, writeCourseSummary, writeExam, writeSheet } from "../_shared/pocket-ai.ts";
 import { sendAll } from "../_shared/push.ts";
 import { adminClient, heartbeat, isAdminRequest, isCronRequest, json, readToken, storeToken } from "../_shared/supabase.ts";
 
@@ -40,7 +40,7 @@ type Settings = {
 type Row = {
   id: string;
   pocket_id: string | null;
-  source: "pocket" | "test";
+  source: "pocket" | "test" | "note";
   title: string | null;
   recorded_at: string | null;
   duration_s: number | null;
@@ -217,10 +217,13 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
   let topic = row.topic;
   if (!kind) {
     // Vacances ou semestre fini : l'horaire ne compte pas, et un « cours » t'attend dans « À ranger ».
-    const pause = await breakOn(db, row.recorded_at);
-    const slot = pause ? null : await slotCourse(db, row.recorded_at);
+    // Une note écrite (« Noter ») n'est jamais un cours : l'horaire ne compte pas.
+    const note = row.source === "note";
+    const pause = note ? null : await breakOn(db, row.recorded_at);
+    const slot = pause || note ? null : await slotCourse(db, row.recorded_at);
     const slotName = slot ? (ctx.courses.find((n) => ctx.byCourse.get(n.toLowerCase()) === slot) ?? null) : null;
-    const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text, scheduled: slotName, pause });
+    const c = await classify(ai, ctx, { title: row.title, recordedAt: row.recorded_at, text, scheduled: slotName, pause, note });
+    if (note && c.kind === "cours") c.kind = "idee";
     const aiCourse = c.course ? (ctx.byCourse.get(c.course.toLowerCase()) ?? null) : null;
     title = title ?? c.title;
     let review: string | null = null;
@@ -326,6 +329,8 @@ async function processOne(db: SupabaseClient, s: Settings, ai: Provider, ctx: Aw
     await db.from("pocket_recordings").update({ result: sheet, status: "done" }).eq("id", row.id);
     await updateCourseSummary(db, ai, token, courseId).catch((e) => console.error("résumé du cours", e));
   }
+  // 4 ter. Les définitions de la séance deviennent des cartes de révision (sans IA).
+  if (kind === "cours" && courseId) await termCards(db, courseId, [{ id: row.id, sheet }]).catch((e) => console.error("cartes", e));
 
   // 5. Tâches d'une réunion ou d'une idée : dans le business concerné.
   let tasks = 0;
@@ -467,6 +472,54 @@ async function courseFolders(db: SupabaseClient, s: Settings) {
 }
 
 /** Réécrit « Résumé du cours » à partir de toutes les fiches de ce cours. */
+// --- Cartes de révision -----------------------------------------------------------------------
+
+/** Une carte par définition des fiches (recto : le terme). Les doublons sont ignorés. Renvoie le nombre de nouvelles. */
+async function termCards(db: SupabaseClient, courseId: string, sheets: { id: string; sheet: Sheet }[]) {
+  const rows = sheets.flatMap(({ id, sheet }) =>
+    (sheet.terms ?? [])
+      .filter((t) => t.term?.trim() && t.definition?.trim())
+      .map((t) => ({ course_id: courseId, front: t.term.trim().slice(0, 600), back: t.definition.trim().slice(0, 2000), source: "terme", recording_id: id })),
+  );
+  const unique = [...new Map(rows.map((x) => [x.front.toLowerCase(), x])).values()];
+  if (!unique.length) return 0;
+  const { data } = await db.from("review_cards").upsert(unique, { onConflict: "course_id,front", ignoreDuplicates: true }).select("id");
+  return data?.length ?? 0;
+}
+
+/** Toutes les cartes d'un cours : définitions de chaque fiche, puis questions d'examen écrites par l'IA d'après les fiches. */
+async function makeCards(db: SupabaseClient, courseId: string) {
+  const { data: course } = await db.from("courses").select("name").eq("id", courseId).maybeSingle();
+  if (!course) throw new Error("Cours introuvable.");
+  const { data: rows } = await db
+    .from("pocket_recordings")
+    .select("id, recorded_at, created_at, result")
+    .eq("course_id", courseId)
+    .eq("kind", "cours")
+    .eq("status", "done")
+    .not("result", "is", null)
+    .order("recorded_at", { ascending: true });
+  const sheets = ((rows ?? []) as { id: string; recorded_at: string | null; created_at: string; result: Sheet }[]).filter((r) => r.result?.sections);
+  if (!sheets.length) throw new Error("Pas encore de fiche pour ce cours : les cartes se créent à partir des fiches de séance.");
+  const terms = await termCards(db, courseId, sheets.map((r) => ({ id: r.id, sheet: r.result })));
+  const { data: existing } = await db.from("review_cards").select("front").eq("course_id", courseId).eq("source", "question");
+  const ai = await provider(db, await settings(db));
+  const day = (iso: string) => new Intl.DateTimeFormat("fr-CH", { timeZone: TZ, day: "numeric", month: "long" }).format(new Date(iso));
+  const drafts = await writeCards(
+    ai,
+    course.name as string,
+    sheets.map((r) => ({ date: day(r.recorded_at ?? r.created_at), sheet: r.result })),
+    (existing ?? []).map((e) => e.front as string),
+  );
+  const cards = drafts.cards
+    .filter((c) => c.front?.trim() && c.back?.trim())
+    .slice(0, 60)
+    .map((c) => ({ course_id: courseId, front: c.front.trim().slice(0, 600), back: c.back.trim().slice(0, 2000), source: "question" }));
+  const unique = [...new Map(cards.map((x) => [x.front.toLowerCase(), x])).values()];
+  const { data } = unique.length ? await db.from("review_cards").upsert(unique, { onConflict: "course_id,front", ignoreDuplicates: true }).select("id") : { data: [] };
+  return { terms, questions: data?.length ?? 0 };
+}
+
 async function updateCourseSummary(db: SupabaseClient, ai: Provider, token: string, courseId: string) {
   const { data: course } = await db.from("courses").select("name, notion_summary_page_id").eq("id", courseId).maybeSingle();
   if (!course?.notion_summary_page_id) return;
@@ -827,6 +880,24 @@ Deno.serve(async (req) => {
         if (error) throw error;
         later(processQueue(db, data.id as string));
         return json({ ok: true, id: data.id });
+      }
+      case "note": {
+        // « Noter » : une phrase tapée ou dictée, rangée comme un enregistrement (business, sujet, tâches).
+        const text = String(body.text ?? "").trim().slice(0, 20_000);
+        if (text.length < 3) return json({ ok: false, error: "Écris au moins quelques mots." });
+        const { data, error } = await db
+          .from("pocket_recordings")
+          .insert({ source: "note", title: null, recorded_at: new Date().toISOString(), transcript: text, status: "queued" })
+          .select("id")
+          .single();
+        if (error) throw error;
+        later(processQueue(db, data.id as string));
+        return json({ ok: true, id: data.id });
+      }
+      case "cards": {
+        const id = String(body.course_id ?? "");
+        if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: "Cours inconnu." });
+        return json({ ok: true, ...(await makeCards(db, id)) });
       }
       case "process": {
         const id = String(body.id ?? "");

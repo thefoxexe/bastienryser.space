@@ -105,7 +105,7 @@ export default async function PocketPage() {
                           {r.title || "Sans titre"}
                         </Link>
                         <Badge tone={s.tone}>{s.label}</Badge>
-                        {r.source === "test" ? <Badge>Test</Badge> : null}
+                        {r.source === "test" ? <Badge>Test</Badge> : r.source === "note" ? <Badge>Note</Badge> : null}
                       </div>
                       <p className="text-[12px] text-muted">
                         {when(r)}

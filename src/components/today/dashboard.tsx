@@ -284,3 +284,48 @@ export function BusinessStrip({ items }: { items: BizTile[] }) {
     </section>
   );
 }
+
+// --- Révisions ------------------------------------------------------------------------------------
+
+export function RevisionCard({
+  due,
+  doneToday,
+  courses,
+  exam,
+}: {
+  due: number;
+  doneToday: number;
+  courses: string[];
+  exam: { course: string; daysLeft: number } | null;
+}) {
+  return (
+    <Panel title="À réviser aujourd'hui" action={<MoreLink href="/revisions">Révisions</MoreLink>}>
+      <div className="flex flex-col gap-3 px-5 pb-5 pt-2 sm:px-6">
+        <p className="text-[14px]">
+          {due ? (
+            <>
+              <span className="font-semibold">
+                {due} carte{due > 1 ? "s" : ""}
+              </span>
+              {courses.length ? <span className="text-muted"> · {courses.join(", ")}</span> : null}
+            </>
+          ) : doneToday ? (
+            <span className="text-muted">C&apos;est fait pour aujourd&apos;hui ({doneToday} carte{doneToday > 1 ? "s" : ""}).</span>
+          ) : (
+            <span className="text-muted">{courses.length ? `Au programme : ${courses.join(", ")}.` : "Rien à revoir aujourd'hui."}</span>
+          )}
+        </p>
+        {exam ? (
+          <p className="text-[12px] text-muted">
+            Prochain examen : <span className="font-medium text-text">{exam.course}</span>, {exam.daysLeft === 0 ? "aujourd'hui" : exam.daysLeft === 1 ? "demain" : `dans ${exam.daysLeft} jours`}
+          </p>
+        ) : null}
+        {due ? (
+          <Link href="/revisions/seance" className="self-start rounded-full bg-ink px-4 py-1.5 text-[13px] font-medium text-ink-text hover:opacity-85">
+            Commencer
+          </Link>
+        ) : null}
+      </div>
+    </Panel>
+  );
+}

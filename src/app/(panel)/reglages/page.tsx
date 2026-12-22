@@ -11,6 +11,7 @@ import { createClient } from "@/lib/supabase/server";
 import { removeFactor } from "./actions";
 import { setArchived } from "./business/actions";
 import { PushToggle } from "./push-toggle";
+import { ProductivityForm } from "./productivity-form";
 import { TwoFactorSetup } from "./two-factor";
 
 export const metadata: Metadata = { title: "Réglages" };
@@ -18,7 +19,11 @@ export const metadata: Metadata = { title: "Réglages" };
 export default async function SettingsPage() {
   const viewer = await getViewer();
   const supabase = await createClient();
-  const [{ data: factors }, businesses] = await Promise.all([supabase.auth.mfa.listFactors(), listBusinesses(true)]);
+  const [{ data: factors }, businesses, { data: prod }] = await Promise.all([
+    supabase.auth.mfa.listFactors(),
+    listBusinesses(true),
+    supabase.from("productivity_settings").select("morning_enabled, morning_hour, weekly_enabled").eq("id", true).maybeSingle(),
+  ]);
   const totp = (factors?.totp ?? []).filter((f) => f.status === "verified");
   const active = businesses.filter((b) => !b.archived_at);
   const archived = businesses.filter((b) => b.archived_at);
@@ -64,10 +69,13 @@ export default async function SettingsPage() {
           <Card>
             <CardHeader
               title={<span id="notifications">Notifications</span>}
-              description="Chaque lundi matin, le résumé de ta semaine (visiteurs, clics Google, encaissements) sur ton téléphone ou ton ordinateur."
+              description="Sur ton téléphone ou ton ordinateur : le point du matin, le bilan du dimanche, et chaque lundi les chiffres de la semaine (visiteurs, clics Google, encaissements)."
             />
-            <div className="p-5">
+            <div className="flex flex-col gap-6 p-5">
               <PushToggle />
+              <div className="border-t border-border pt-5">
+                <ProductivityForm initial={{ morning_enabled: prod?.morning_enabled ?? true, morning_hour: prod?.morning_hour ?? 7, weekly_enabled: prod?.weekly_enabled ?? true }} />
+              </div>
             </div>
           </Card>
 

@@ -24,7 +24,7 @@ export type PocketSettings = {
 
 export type Recording = {
   id: string;
-  source: "pocket" | "test";
+  source: "pocket" | "test" | "note";
   title: string | null;
   recorded_at: string | null;
   duration_s: number | null;

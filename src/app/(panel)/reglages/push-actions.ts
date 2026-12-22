@@ -44,3 +44,28 @@ export async function sendTestPush(): Promise<{ sent: number; errors: string[] }
   const res = await callEdgeFunction<{ sent?: number; errors?: string[]; error?: string }>("push", { action: "test" }, 20000);
   return typeof res?.sent === "number" ? { sent: res.sent, errors: res.errors ?? [] } : { error: res?.error ?? "Envoi impossible." };
 }
+
+const Productivity = z.object({
+  morning_enabled: z.boolean(),
+  morning_hour: z.number().int().min(5).max(11),
+  weekly_enabled: z.boolean(),
+});
+
+/** Le point du matin (heure de Zurich) et le rappel du bilan le dimanche soir. */
+export async function saveProductivity(input: unknown): Promise<Result> {
+  await requireAdmin();
+  const parsed = Productivity.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Réglage invalide." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("productivity_settings").upsert({ id: true, ...parsed.data, updated_at: new Date().toISOString() });
+  return error ? { ok: false, error: "Réglage non enregistré." } : { ok: true };
+}
+
+/** Envoie tout de suite le point du matin, pour voir à quoi il ressemble. */
+export async function testMorning(): Promise<Result> {
+  await requireAdmin();
+  const res = await callEdgeFunction<{ sent?: number; total?: number; error?: string }>("push", { action: "morning_test" }, 15000);
+  if (!res || res.error) return { ok: false, error: res?.error ?? "La fonction push ne répond pas." };
+  if (!res.total) return { ok: false, error: "Aucun appareil abonné : active d'abord les notifications ci-dessus." };
+  return { ok: true };
+}

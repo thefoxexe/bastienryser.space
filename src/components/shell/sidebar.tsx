@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CalendarCheck2, ChevronDown, LogOut, Plus, Settings } from "lucide-react";
+import { CalendarCheck2, CalendarRange, ChevronDown, GraduationCap, LogOut, PenLine, Plus, Settings } from "lucide-react";
 import { BusinessMark } from "@/components/business-mark";
 import { Logo, LogoMark } from "@/components/logo";
 import { cn } from "@/components/ui/cn";
@@ -11,6 +11,13 @@ import { Elapsed } from "@/components/elapsed";
 import type { Automation } from "@/lib/automations";
 import { AutomationIcon } from "./automation-icon";
 import { ThemeToggle } from "./theme-toggle";
+
+/** Pages personnelles, juste sous « Aujourd'hui ». */
+const PERSONAL = [
+  { href: "/noter", label: "Noter", icon: <PenLine /> },
+  { href: "/revisions", label: "Révisions", icon: <GraduationCap /> },
+  { href: "/semaine", label: "Ma semaine", icon: <CalendarRange /> },
+];
 
 export type SidebarBusiness = {
   slug: string;
@@ -74,6 +81,11 @@ export function Sidebar({
         <NavLink href="/" active={pathname === "/"} icon={<CalendarCheck2 />} badge={todo}>
           Aujourd&apos;hui
         </NavLink>
+        {PERSONAL.map((p) => (
+          <NavLink key={p.href} href={p.href} active={pathname === p.href || pathname.startsWith(p.href + "/")} icon={p.icon}>
+            {p.label}
+          </NavLink>
+        ))}
         {timer ? (
           <Link
             href={`/b/${timer.slug}/projets/${timer.project_id}`}
@@ -174,7 +186,7 @@ export function Sidebar({
               {auto ? <AutomationIcon icon={auto.icon} className="size-3.5" /> : <CalendarCheck2 className="size-3.5" />}
             </span>
           )}
-          <span className="truncate">{current ? current.name : auto ? auto.label : pathname.startsWith("/reglages") ? "Réglages" : "Aujourd'hui"}</span>
+          <span className="truncate">{current ? current.name : auto ? auto.label : pathname.startsWith("/reglages") ? "Réglages" : (PERSONAL.find((p) => pathname === p.href || pathname.startsWith(p.href + "/"))?.label ?? "Aujourd'hui")}</span>
           <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open ? "rotate-180" : "")} />
           {!open && todo > 0 && current ? <span className="size-2 shrink-0 rounded-full bg-text" aria-label={`${todo} à faire aujourd'hui`} /> : null}
         </button>

@@ -8,7 +8,8 @@ import { Page } from "@/components/shell/page";
 import { QuickReview } from "@/components/today/quick-review";
 import { TodoList } from "@/components/todo-list";
 import { Badge, Button, ButtonLink, Card, PageHeader } from "@/components/ui";
-import { ActivityCard, AutomationsCard, BusinessStrip, DayCard } from "@/components/today/dashboard";
+import { ActivityCard, AutomationsCard, BusinessStrip, DayCard, RevisionCard } from "@/components/today/dashboard";
+import { loadRevisions } from "@/lib/revisions";
 import { cashOverview } from "@/lib/cash";
 import { loadDashboard } from "@/lib/dashboard";
 import { listBusinesses } from "@/lib/data";
@@ -38,11 +39,13 @@ async function signupsThisMonth() {
 export default async function TodayPage() {
   const now = new Date();
   const [today, businesses, signups] = await Promise.all([loadToday(), listBusinesses(), signupsThisMonth()]);
-  const [cash, appBiz, dash] = await Promise.all([
+  const [cash, appBiz, dash, rev] = await Promise.all([
     cashOverview(businesses),
     Promise.all(businesses.map(async (b) => ((await appConnector(b.id).catch(() => null)) ? b : null))).then((l) => l.find(Boolean) ?? null),
     loadDashboard(businesses),
+    loadRevisions().catch(() => null),
   ]);
+  const showRevisions = !!rev && (rev.exams.length > 0 || rev.courses.some((c) => c.cards > 0));
   const appHref = appBiz ? `/b/${appBiz.slug}/app` : "/reglages";
   const { replies, reviews, reviewTotal, tasks, alerts } = today;
   const urgent = replies.length + reviewTotal + tasks.length + alerts.length;
@@ -195,6 +198,9 @@ export default async function TodayPage() {
       </div>
 
       <div className="flex min-w-0 flex-col gap-6">
+        {showRevisions && rev ? (
+          <RevisionCard due={rev.due} doneToday={rev.doneToday} courses={rev.todayPlan?.courses.map((c) => c.name) ?? []} exam={rev.exams[0] ? { course: rev.exams[0].course, daysLeft: rev.exams[0].daysLeft } : null} />
+        ) : null}
         <AutomationsCard items={dash.automations} />
         <ActivityCard items={dash.activity} />
       </div>
